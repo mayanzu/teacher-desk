@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
 import { CalendarDays, Clock3, MapPin, Users, XIcon } from './Icons';
+import { useDialog } from '../lib/useDialog';
 import { DAY_FULL_LABELS, courseTime, weeksLabel, type ScheduleTimes } from '../lib/schedule';
 import type { Course } from '../types';
 
@@ -10,15 +10,8 @@ interface CourseDialogProps {
 }
 
 export function CourseDialog({ courses, times, onClose }: CourseDialogProps) {
-  const ref = useRef<HTMLDialogElement>(null);
   const open = Boolean(courses && courses.length);
-
-  useEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    if (open && !node.open) node.showModal();
-    if (!open && node.open) node.close();
-  }, [open]);
+  const ref = useDialog(open, onClose);
 
   const first = courses?.[0];
 
@@ -27,8 +20,6 @@ export function CourseDialog({ courses, times, onClose }: CourseDialogProps) {
       ref={ref}
       className="sheet course-sheet"
       aria-labelledby="courseSheetTitle"
-      onClose={onClose}
-      onCancel={onClose}
     >
       <div className="sheet-head">
         <span className="sheet-dot" aria-hidden="true" />

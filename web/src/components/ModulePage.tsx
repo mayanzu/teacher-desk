@@ -20,6 +20,8 @@ const InternshipLogs = lazy(() => import('./InternshipLogs').then((m) => ({ defa
 interface ModuleColumn {
   label: string;
   key: string;
+  /** num 列右对齐，便于竖向比对数字；默认左对齐。 */
+  align?: 'num';
 }
 
 interface ModuleConfig {
@@ -40,8 +42,8 @@ const MODULES: Record<Exclude<ModuleKey, 'internship'>, ModuleConfig> = {
       { label: '课程号', key: 'courseCode' },
       { label: '上课班级', key: 'classNames' },
       { label: '周次', key: 'weeks' },
-      { label: '学时', key: 'hours' },
-      { label: '人数', key: 'students' },
+      { label: '学时', key: 'hours', align: 'num' },
+      { label: '人数', key: 'students', align: 'num' },
       { label: '考核', key: 'exam' },
     ],
     placeholder: '任务清单将在后端解析完成后自动呈现',
@@ -68,11 +70,11 @@ const MODULES: Record<Exclude<ModuleKey, 'internship'>, ModuleConfig> = {
       { label: '成绩册', key: 'type' },
       { label: '名称', key: 'name' },
       { label: '环节类别/轮次', key: 'category' },
-      { label: '学分', key: 'credit' },
-      { label: '周数/学时', key: 'weeks' },
+      { label: '学分', key: 'credit', align: 'num' },
+      { label: '周数/学时', key: 'weeks', align: 'num' },
       { label: '行政班级', key: 'className' },
       { label: '组次', key: 'group' },
-      { label: '人数', key: 'students' },
+      { label: '人数', key: 'students', align: 'num' },
     ],
     placeholder: '成绩数据将在后端解析完成后自动呈现',
   },
@@ -81,6 +83,23 @@ const MODULES: Record<Exclude<ModuleKey, 'internship'>, ModuleConfig> = {
 interface FeaturePayload {
   items?: unknown[];
   note?: string;
+}
+
+/** 单元格文本：空值统一显示为破折号，数字原样输出不做千分位。 */
+function cellText(value: unknown): string {
+  if (value === null || value === undefined) return '—';
+  const text = String(value);
+  return text || '—';
+}
+
+/** 行主键：优先用后端给的稳定 id，避免刷新后整表重挂载。 */
+function rowKey(row: Record<string, unknown>, index: number): string {
+  for (const key of ['id', 'kcdm', 'courseCode', 'skbjdm', 'week']) {
+    const value = row[key];
+    if (typeof value === 'string' && value) return `${key}:${value}`;
+    if (typeof value === 'number') return `${key}:${value}`;
+  }
+  return `row:${index}`;
 }
 
 interface GenericProps {
@@ -179,7 +198,7 @@ function GenericFeatureTable({ module, term, onUnauthorized }: GenericProps) {
                 <thead>
                   <tr>
                     {config.columns.map((column) => (
-                      <th key={column.key} scope="col">
+                      <th key={column.key} scope="col" className={column.align === 'num' ? 'is-num' : undefined}>
                         {column.label}
                       </th>
                     ))}
@@ -218,9 +237,9 @@ function GenericFeatureTable({ module, term, onUnauthorized }: GenericProps) {
               </thead>
               <tbody>
                 {rows.map((row, index) => (
-                  <tr key={index}>
+                  <tr key={rowKey(row, index)}>
                     {config.columns.map((column) => (
-                      <td key={column.key}>{String(row[column.key] ?? '—') || '—'}</td>
+                      <td key={column.key} className={column.align === 'num' ? 'is-num' : undefined}>{cellText(row[column.key])}</td>
                     ))}
                   </tr>
                 ))}

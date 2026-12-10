@@ -238,14 +238,15 @@ export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
           {data.note && <p className="notice-bar internship-note" role="status"><b>部分数据</b>{data.note}</p>}
 
           <div className="internship-toolbar">
-            <div className="internship-tabs" role="tablist" aria-label="日志类型">
+            {/* 这是一组筛选按钮而不是标签页：下方内容不是对应的 tabpanel，
+                用 role="tab" 会让读屏承诺一个并不存在的面板，所以按筛选组处理。 */}
+            <div className="internship-tabs" role="group" aria-label="按日志类型筛选">
               {(['all', 'weekly', 'monthly', 'daily'] as const).map((type) => (
                 <button
                   key={type}
                   className={'internship-tab' + (typeFilter === type ? ' is-active' : '')}
                   type="button"
-                  role="tab"
-                  aria-selected={typeFilter === type}
+                  aria-pressed={typeFilter === type}
                   onClick={() => setTypeFilter(type)}
                 >
                   {type === 'all' ? '全部' : typeLabel(type)}

@@ -261,21 +261,26 @@ export function WeekSchedule({ term, userId, onUnauthorized }: WeekScheduleProps
 
   return (
     <>
-      {warning && (
-        <p className="notice-bar is-warn" role="status">
-          <b>注意</b>
-          {warning}
-          <button className="kbtn ghost" type="button" onClick={requestRefresh}>
-            重试
-          </button>
-        </p>
+      {/* 顶层提示条与下方内容共用同一条横向栅格，手机端左右边缘才对得齐 */}
+      {(warning || data?.calendarEstimated !== false || data?.timesEstimated !== false) && (
+        <div className="notice-section">
+          {warning && (
+            <p className="notice-bar is-warn" role="status">
+              <b>注意</b>
+              {warning}
+              <button className="kbtn ghost" type="button" onClick={requestRefresh}>
+                重试
+              </button>
+            </p>
+          )}
+          {data?.calendarEstimated !== false || data?.timesEstimated !== false ? (
+            <p className="notice-bar" role="status">
+              {data?.calendarEstimated !== false ? '教学周和日期按估算开学日计算，请按学校校历核对。' : '已使用配置的学校校历。'}
+              {data?.timesEstimated !== false && '作息使用默认时间，开课提醒仅供参考。'}
+            </p>
+          ) : null}
+        </div>
       )}
-      {data?.calendarEstimated !== false || data?.timesEstimated !== false ? (
-        <p className="notice-bar" role="status">
-          {data?.calendarEstimated !== false ? '教学周和日期按估算开学日计算，请按学校校历核对。' : '已使用配置的学校校历。'}
-          {data?.timesEstimated !== false && '作息使用默认时间，开课提醒仅供参考。'}
-        </p>
-      ) : null}
       <HeroSection
         userId={userId}
         teacher={data?.teacher ?? ''}

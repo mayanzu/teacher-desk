@@ -332,7 +332,13 @@ export function isInvalidScore(value: string) {
   return !Number.isFinite(numeric) || numeric < 0 || numeric > 100;
 }
 
-/** 一次遍历统计已填/未完成/格式有误的人数，避免大表格上扫三遍。 */
+/**
+ * 一次遍历统计已填/未完成/格式有误的人数，避免大表格上扫三遍。
+ *
+ * filled 是「动过笔」的人数（有任一成绩或备注就算），
+ * missing 是「必填项没齐」的人数，两者可以重叠，
+ * 所以另外给出 completed（= 总数 − missing），让界面能用一组互补数字说话。
+ */
 export function summarizeRows(rows: GradeEntryStudent[], columns: GradeEntryColumns | null) {
   let filled = 0;
   let missing = 0;
@@ -347,5 +353,6 @@ export function summarizeRows(rows: GradeEntryStudent[], columns: GradeEntryColu
       invalid += 1;
     }
   }
-  return { filled, missing, invalid };
+  const completed = Math.max(0, rows.length - missing);
+  return { filled, missing, invalid, completed };
 }

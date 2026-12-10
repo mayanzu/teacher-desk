@@ -66,32 +66,41 @@ interface InternshipTableProps {
 
 export function InternshipTable({ items, gradeMap, onOpenDetail, onOpenGrade }: InternshipTableProps) {
   return (
-    <div className="internship-table-wrap">
-      <table className="data-table internship-table">
-        <thead>
-          <tr>
-            <th scope="col">类型</th>
-            <th scope="col">学号</th>
-            <th scope="col">姓名</th>
-            <th scope="col">标题</th>
-            <th scope="col">实习基地 / 岗位</th>
-            <th scope="col">日期</th>
-            <th scope="col">评阅</th>
-            <th scope="col"><span className="visually-hidden">操作</span></th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((item) => (
-            <InternshipRow
-              key={keyOf(item)}
-              item={item}
-              suggestion={gradeMap.get(keyOf(item))}
-              onOpenDetail={onOpenDetail}
-              onOpenGrade={onOpenGrade}
-            />
-          ))}
-        </tbody>
-      </table>
+    <div className="internship-table-frame">
+      {/* 滚动外框：限高 + 吸顶表头 + 键盘可横向滚动，长表滚到底也看得见列名 */}
+      <div
+        className="table-skeleton internship-table-wrap"
+        role="region"
+        aria-label="实习周志表格，可滚动查看"
+        tabIndex={0}
+      >
+        <table className="data-table internship-table">
+          <thead>
+            <tr>
+              <th scope="col">类型</th>
+              <th scope="col">学号</th>
+              <th scope="col">姓名</th>
+              <th scope="col">标题</th>
+              <th scope="col">实习基地 / 岗位</th>
+              <th scope="col">日期</th>
+              <th scope="col">评阅</th>
+              <th scope="col"><span className="visually-hidden">操作</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item) => (
+              <InternshipRow
+                key={keyOf(item)}
+                item={item}
+                suggestion={gradeMap.get(keyOf(item))}
+                onOpenDetail={onOpenDetail}
+                onOpenGrade={onOpenGrade}
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {/* 来源说明放在滚动区之外：否则横向滚动时它跟着表格一起走，读起来很怪 */}
       <p className="internship-footnote">数据来源：原版教务系统「实习指导 → 实习过程」。一键批阅会把分数和评语直接写回原版评阅；已评阅记录不会覆盖。</p>
     </div>
   );

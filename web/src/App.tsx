@@ -227,8 +227,9 @@ export default function App() {
       <div className="boot-screen">
         <div className="panel-card">
           <ErrorState
-            title="无法连接后端服务"
-            message={`${bootError}（请确认 127.0.0.1:8790 已启动，开发环境由 Vite 代理 /api）`}
+            title="暂时连不上工作台"
+            message="页面没能连上本地服务，请稍后点「重试」再试一次；如果一直失败，可能是服务进程没有启动或已退出。"
+            detail={bootError}
             onRetry={() => setBootAttempt((value) => value + 1)}
           />
         </div>
@@ -255,16 +256,23 @@ export default function App() {
 
       <main id="main" className="app-main">
         {termsFallback && (
-          <p className="notice-bar" role="status">
-            <b>注意</b>
-            /api/terms 返回的学期列表为空，已在顶部使用本地推算的学期下拉；课表数据仍实时取自教务系统，如某学期为空请切换学期。
-          </p>
+          <div className="notice-section">
+            <p className="notice-bar" role="status">
+              <b>注意</b>
+              暂时取不到学期列表，已按当前日期推算并在顶部预选了学期，请核对后再看课表；需要别的学期可稍后刷新页面。
+            </p>
+          </div>
         )}
 
         {termsError && (
           <section className="section">
             <div className="panel-card">
-              <ErrorState title="学期列表加载失败" message={termsError} onRetry={() => setTermsAttempt((value) => value + 1)} />
+              <ErrorState
+                title="学期列表加载失败"
+                message="没能拿到可选学期，暂时看不到课表等内容。请稍后重试，或刷新页面重新登录。"
+                detail={termsError}
+                onRetry={() => setTermsAttempt((value) => value + 1)}
+              />
             </div>
           </section>
         )}

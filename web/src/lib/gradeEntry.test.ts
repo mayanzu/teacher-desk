@@ -154,7 +154,29 @@ describe('summarizeRows', () => {
       makeRow({ studentId: 'b', pscj: '101' }),
       makeRow({ studentId: 'c' }),
     ];
-    expect(summarizeRows(rows, columns)).toEqual({ filled: 2, missing: 2, invalid: 1 });
+    expect(summarizeRows(rows, columns)).toEqual({ filled: 2, missing: 2, invalid: 1, completed: 1 });
+  });
+
+  it('completed 与 missing 互为补数，界面才能用一组互补数字说话', () => {
+    const columns = makeColumns();
+    const rows = [
+      makeRow({ studentId: 'a', pscj: '80', zkcj: '90', mkcj: '70', zhcj: '79' }),
+      // 只填了期末成绩：动过笔（filled），但必填项没齐（missing）
+      makeRow({ studentId: 'b', zhcj: '79' }),
+      makeRow({ studentId: 'c', bz: '03,,0,,0' }),
+    ];
+    const summary = summarizeRows(rows, columns);
+    // filled 是「动过笔」的人数：3 行都填过东西，但其中 1 行必填项没齐，
+    // 所以 completed 只有 2。两者会重叠，界面必须用 completed/missing 这一对互补数字。
+    expect(summary.filled).toBe(3);
+    expect(summary.missing).toBe(1);
+    expect(summary.completed).toBe(rows.length - summary.missing);
+    expect(summary.completed + summary.missing).toBe(rows.length);
+  });
+
+  it('没有列信息时不做完成度判断', () => {
+    const rows = [makeRow({ studentId: 'a' }), makeRow({ studentId: 'b', pscj: '80' })];
+    expect(summarizeRows(rows, null)).toEqual({ filled: 1, missing: 0, invalid: 0, completed: 2 });
   });
 });
 

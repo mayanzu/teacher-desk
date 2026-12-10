@@ -265,7 +265,10 @@ svg {
 .section-heading .sub { margin-top: 6px; color: var(--secondary); font-weight: 800; font-size: var(--text-body); }
 .panel-card {
   position: relative;
-  padding: 22px;
+  /* 面板内边距由变量统一：贴边的子栏（如成绩保存栏）按同一数值取负外边距，
+     平板断点下调面板内边距时不会漏改贴边栏，分隔线不会越过卡片边框。 */
+  --panel-pad: 22px;
+  padding: var(--panel-pad);
   background: var(--paper-2);
   border: 4px solid var(--ink);
   border-radius: 22px;
@@ -326,12 +329,13 @@ button.status-pill:disabled { opacity: .6; cursor: not-allowed; box-shadow: 2px 
 .grid { width: 100%; min-width: 900px; border-collapse: separate; border-spacing: 9px; table-layout: fixed; }
 .grid th,
 .grid td { padding: 0; vertical-align: top; }
-.grid .cell-time { width: 89px; }
+/* .grid th 的清零优先级高于 .cell-time/.cell-day，这里显式提级，
+   否则节次列与星期表头的留白会被清成 0，文字贴边。 */
+.grid .cell-time { width: 89px; padding: 14px 5px; }
 .cell-time {
   position: sticky;
   left: 0;
   z-index: 3;
-  padding: 14px 5px;
   color: var(--paper-2);
   background: var(--ink);
   border: 3px solid var(--ink);
@@ -341,8 +345,8 @@ button.status-pill:disabled { opacity: .6; cursor: not-allowed; box-shadow: 2px 
 }
 .cell-time b { display: block; font-size: var(--text-body); font-weight: 900; }
 .cell-time span { display: block; margin-top: 3px; color: var(--yellow); font-size: var(--text-caption); font-weight: 800; }
+.grid .cell-day { padding: 11px 7px 10px; }
 .cell-day {
-  padding: 11px 7px 10px;
   color: var(--paper-2);
   background: var(--blue-strong);
   border: 3px solid var(--ink);
@@ -421,9 +425,11 @@ button.status-pill:disabled { opacity: .6; cursor: not-allowed; box-shadow: 2px 
 .lesson:hover::before,
 .lesson:focus-visible::before { background: var(--red); box-shadow: 0 0 0 2px var(--ink); }
 .lesson:active { transform: translate(0, 0) rotate(0deg); box-shadow: 3px 3px 0 var(--ink); }
-.l-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+/* 时间标签优先保住完整起止时间：徽章挤不下就换行，不截断时间。 */
+.l-top { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; min-width: 0; }
 .l-dot { width: 10px; height: 10px; flex: none; background: var(--red); border: 2px solid var(--ink); border-radius: 50%; }
 .l-time {
+  flex: 0 0 auto;
   padding: 3px 7px 2px;
   color: var(--paper-2);
   background: var(--ink);
@@ -517,7 +523,9 @@ a.kbtn { display: inline-flex; align-items: center; justify-content: center; }
 .kbtn svg { width: 17px; height: 17px; }
 .kbtn:hover:not(:disabled) { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--ink); }
 .kbtn:active:not(:disabled) { transform: translate(1px, 1px); box-shadow: 2px 2px 0 var(--ink); }
-.kbtn.primary { color: var(--paper-2); background: var(--action); }
+/* primary 与 danger 必须一眼可分：primary 是常规主动作（蓝），
+   danger 是不可撤销的写入（红）。此前两者都是 #b52227，看不出区别。 */
+.kbtn.primary { color: var(--paper-2); background: var(--blue-strong); }
 .kbtn.ghost { background: var(--paper-3); }
 .kbtn:disabled { opacity: .5; cursor: not-allowed; }
 /* 导出等待态：点下去立刻转圈，避免「点了没反应」的错觉（导出要等教务 1~4 秒以上） */
@@ -671,7 +679,7 @@ a.kbtn { display: inline-flex; align-items: center; justify-content: center; }
   .term-select select { min-height: 36px; max-width: 150px; font-size: var(--text-small); }
   .icon-button { width: 34px; height: 34px; }
   .section { padding: 26px 14px 16px; }
-  .panel-card { padding: 15px; border-width: 3px; box-shadow: 6px 6px 0 var(--ink); }
+  .panel-card { --panel-pad: 15px; padding: var(--panel-pad); border-width: 3px; box-shadow: 6px 6px 0 var(--ink); }
   .section-heading h2 { font-size: 27px; }
   .week-nav { width: 100%; }
   .segmented { flex: 1; justify-content: space-between; }

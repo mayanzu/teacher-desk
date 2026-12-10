@@ -192,16 +192,24 @@
 .internship-detail-btn:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--ink); }
 
 /* ---------- 9. 搜索框：聚焦时红描边 + 收紧阴影 ---------- */
-.internship-search input,
-.internship-toolbar input {
+/* 只作用于 type="search"：之前 .internship-toolbar input 把同一工具条里的
+   复选框也一起选中，复选框被拉成 13×40 的高瘦框，Tab 时还冒红阴影。 */
+.internship-search input[type="search"],
+.internship-toolbar input[type="search"] {
   min-height: 40px;
   transition: box-shadow .16s ease, border-color .16s ease, background .16s ease;
 }
-.internship-search input:focus,
-.internship-toolbar input:focus {
+.internship-search input[type="search"]:focus,
+.internship-toolbar input[type="search"]:focus {
   background: #fff;
   border-color: var(--red);
   box-shadow: 3px 3px 0 var(--red);
+}
+.internship-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--red);
 }
 
 /* ---------- 11. 成绩导出页：课程组卡片彩色条 ---------- */
@@ -283,4 +291,11 @@
   .internship-toolbar,
   .internship-stat { animation: none; }
   .lesson.is-live { animation: none; }
+}
+
+/* ---------- 14. 触屏尺寸：放在最后一层，确保 44px 不会被模块层的 40px 盖掉 ---------- */
+@media (pointer: coarse) {
+  .product-link,
+  .subtab,
+  .segmented button { min-height: 44px; }
 }

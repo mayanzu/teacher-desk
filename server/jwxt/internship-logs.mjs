@@ -1,5 +1,5 @@
 import { clean, gbkFormEncode, parseTerm } from './common.mjs';
-import { mapWithConcurrency } from './concurrency.mjs';
+import { fetchConcurrency, mapWithConcurrency } from './concurrency.mjs';
 import { gradeInternshipBatch } from './internship-grade.mjs';
 
 const TABLES = {
@@ -9,6 +9,8 @@ const TABLES = {
     tableId: 6167159,
     referer: '/ahsljw/service/zysx/tea.sxgc.cksxzzj.html',
     action: 'zysx_sxzzjAction.do',
+    // 周总结的分数与评语只在详情页里，列表接口的 onclick 只带记录 id。
+    detailPath: '/ahsljw/service/zysx/sxgc.reviewWeeklySummary.jsp',
   },
   monthly: {
     type: 'monthly',
@@ -160,6 +162,60 @@ function decodeMaybe(value) {
   return clean(text);
 }
 
+/**
+ * 周总结详情页里的分数在 input#pjfs、评语在 textarea#pjnr。
+ * 原版列表的 onclick 只传记录 id（viewWeeklySummary(id)），
+ * 分数和评语既不在列表页也不在列表接口返回里，只能回详情页取。
+ */
+export function parseWeeklyReview(html) {
+  const input = String(html).match(/<input\b[^>]*\bid=["']pjfs["'][^>]*>/i)?.[0] || '';
+  const rawScore = (input.match(/\bvalue=["']([^"']*)["']/i)?.[1] || '').trim();
+  const score = rawScore ? Number(rawScore) : NaN;
+  const rawComment = String(html).match(/<textarea\b[^>]*\bid=["']pjnr["'][^>]*>([\s\S]*?)<\/textarea>/i)?.[1] || '';
+  return {
+    score: Number.isFinite(score) ? score : null,
+    comment: clean(rawComment) || null,
+  };
+}
+
+async function fetchWeeklyReview(session, { id, title }) {
+  const query = new URLSearchParams({ id: String(id || ''), title: String(title || '') });
+  const res = await session.text(`${TABLES.weekly.detailPath}?${query.toString()}`, {
+    referer: session.base + TABLES.weekly.referer,
+  });
+  return parseWeeklyReview(res.text);
+}
+
+/**
+ * 补齐周总结的分数与评语。逐条回详情页取，并发受 JWXT_FETCH_CONCURRENCY 约束；
+ * 单条失败只影响这一条（分数保持 null，列表照常显示「已评阅」）。
+ * 返回补齐后的列表，以及取详情失败的条数（用于提示用户刷新重试）。
+ */
+async function enrichWeeklyReviews(session, items) {
+  const pending = items.filter((item) => item.type === 'weekly' && item.reviewed && item.score === null && item.id);
+  if (!pending.length) return { items, failed: 0 };
+  const reviews = await mapWithConcurrency(pending, fetchConcurrency(), async (item) => {
+    try {
+      return await fetchWeeklyReview(session, { id: item.id, title: item.title });
+    } catch (error) {
+      if (error.status === 401) throw error;
+      return null;
+    }
+  });
+  const byKey = new Map(pending.map((item, index) => [`${item.type}:${item.id}`, reviews[index]]));
+  const failed = reviews.filter((review) => !review).length;
+  const enriched = items.map((item) => {
+    const review = byKey.get(`${item.type}:${item.id}`);
+    if (!review) return item;
+    return {
+      ...item,
+      score: item.score ?? review.score,
+      comment: item.comment ?? review.comment,
+    };
+  });
+  return { items: enriched, failed };
+}
+
 function toItem(type, row) {
   const review = parseReview(row, type);
   const submittedAt = textOrNull(row.tjsj);
@@ -217,8 +273,14 @@ async function queryTable(session, term, type) {
   return { items: rows.map((row) => toItem(type, row)).filter((item) => item.id), total: parseTotal(html) ?? rows.length };
 }
 
-/** 抓取原版教务“实习指导 → 实习过程”中的周总结/月总结/实习日志列表。 */
-export async function getInternshipLogs(session, { term } = {}) {
+/**
+ * 抓取原版教务“实习指导 → 实习过程”中的周总结/月总结/实习日志列表。
+ *
+ * includeReviewDetails 为真时，会额外回周总结详情页补齐分数与评语
+ * （原版列表不返回这两项）。一键批阅内部只需要正文与待批阅状态，
+ * 不打开这个开关，避免多打一遍详情页。
+ */
+export async function getInternshipLogs(session, { term, includeReviewDetails = false } = {}) {
   const values = await Promise.all(Object.keys(TABLES).map(async (type) => {
     try {
       return [type, await queryTable(session, term, type)];
@@ -230,19 +292,29 @@ export async function getInternshipLogs(session, { term } = {}) {
   }));
   const result = {};
   for (const [type, value] of values) result[type] = value;
-  const items = values.flatMap(([, value]) => value.items);
+  let items = values.flatMap(([, value]) => value.items);
+  let reviewFailed = 0;
+  if (includeReviewDetails) {
+    const enriched = await enrichWeeklyReviews(session, items);
+    items = enriched.items;
+    reviewFailed = enriched.failed;
+  }
   const counts = {
     weekly: result.weekly.items.length,
     monthly: result.monthly.items.length,
     daily: result.daily.items.length,
   };
   const failed = values.filter(([, value]) => value.error).map(([type, value]) => `${TABLES[type].label}：${value.error}`);
+  const notes = [
+    failed.length ? `部分日志读取失败，可刷新重试。${failed.join('；')}` : '',
+    reviewFailed ? `${reviewFailed} 条周总结未取到分数，可刷新重试。` : '',
+  ].filter(Boolean);
   return {
     term: String(term || ''),
     items: items.sort((a, b) => String(b.submittedAt || b.period || '').localeCompare(String(a.submittedAt || a.period || ''))),
     counts,
     total: items.length,
-    note: failed.length ? `部分日志读取失败，可刷新重试。${failed.join('；')}` : '',
+    note: notes.join(' '),
   };
 }
 

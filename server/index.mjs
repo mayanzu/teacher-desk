@@ -347,7 +347,8 @@ async function handleRequest(req, res, scope) {
       const s = await ensureSession(ctx);
       const term = url.searchParams.get('term') || '';
       if (!/^\d{4},[01]$/.test(term)) return json(res, 400, { error: 'term 需形如 2026,0' });
-      const data = await cache(`internshipLogs:${term}`, () => getInternshipLogs(s, { term }));
+      // includeReviewDetails：周总结的分数/评语原版列表不返回，回详情页补齐。
+      const data = await cache(`internshipLogs:${term}`, () => getInternshipLogs(s, { term, includeReviewDetails: true }));
       return json(res, 200, data);
     }
 

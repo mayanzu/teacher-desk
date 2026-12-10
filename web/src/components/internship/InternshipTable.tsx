@@ -15,7 +15,7 @@ const InternshipRow = memo(function InternshipRow({ item, suggestion, onOpenDeta
     <tr>
       <td><span className={`internship-type is-${item.type}`}>{typeLabel(item.type)}</span></td>
       <td className="internship-mono">{item.studentId}</td>
-      <td>{item.name}</td>
+      <td className="internship-name">{item.name}</td>
       <td>
         <span className="internship-title-cell" title={item.title}>{item.title || '—'}</span>
         {item.logCount !== null && <small>已提交 {item.logCount} 篇</small>}

@@ -173,6 +173,13 @@
   font-size: 12px;
 }
 
+/* 姓名列：列宽被「标题 / 实习基地」挤占时，姓名不该断成两行。
+   表头「姓名」本身可以折行，列的最小宽度会跟着塌到 1 个字，
+   加了 nowrap 才能把完整姓名写进列的最小宽度里。 */
+.internship-name {
+  white-space: nowrap;
+}
+
 .internship-type {
   display: inline-block;
   padding: 3px 8px;

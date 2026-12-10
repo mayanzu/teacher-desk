@@ -81,6 +81,11 @@ export function ProgressEntry({ term, onUnauthorized, onDirtyChange }: ProgressE
   const [copyOpen, setCopyOpen] = useState(false);
   const [copyLoading, setCopyLoading] = useState(false);
   const confirm = useConfirm();
+  // 失败分支要判断「当前有没有可显示的教学班」，放 ref 里读，避免把 classes 塞进依赖数组。
+  const classesRef = useRef<ProgressClass[]>(classes);
+  useEffect(() => {
+    classesRef.current = classes;
+  }, [classes]);
 
   const showNotice = useCallback((message: string, kind: 'info' | 'success' | 'error' = 'info') => {
     setNotice(message);
@@ -136,7 +141,7 @@ export function ProgressEntry({ term, onUnauthorized, onDirtyChange }: ProgressE
           return;
         }
         // 已有列表时保留内容，只提示刷新失败（review R06）
-        if (snapshot || classes.length) showNotice(`刷新失败（${errorMessage(err)}），正在显示上一次加载的教学班。`, 'error');
+        if (snapshot || classesRef.current.length) showNotice(`刷新失败（${errorMessage(err)}），正在显示上一次加载的教学班。`, 'error');
         else handleError(err);
       })
       .finally(() => { if (!cancelled) setListLoading(false); });

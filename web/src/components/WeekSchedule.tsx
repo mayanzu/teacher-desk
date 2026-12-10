@@ -99,6 +99,11 @@ export function WeekSchedule({ term, userId, onUnauthorized }: WeekScheduleProps
   const { token: refreshToken, requestRefresh } = useRefreshRequest(term);
   const { forceFor } = useRefreshConsumer();
   const appliedTerm = useRef('');
+  // 失败分支要判断「当前有没有可显示的数据」，放在 ref 里读，避免把 data 塞进依赖数组。
+  const dataRef = useRef<ScheduleData | null>(data);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
 
   useEffect(() => {
     let cancelled = false;
@@ -166,7 +171,7 @@ export function WeekSchedule({ term, userId, onUnauthorized }: WeekScheduleProps
           return;
         }
         setLoading(false);
-        if (snapshot || data) setWarning(`刷新失败（${errorMessage(err)}），正在显示缓存内容。`);
+        if (snapshot || dataRef.current) setWarning(`刷新失败（${errorMessage(err)}），正在显示缓存内容。`);
         else setError(errorMessage(err));
       }
     })();
@@ -176,7 +181,9 @@ export function WeekSchedule({ term, userId, onUnauthorized }: WeekScheduleProps
     };
   }, [term, refreshToken, onUnauthorized, forceFor]);
 
-  const courses = data?.courses ?? [];
+  // data?.courses ?? [] 每次渲染都会产生新数组，会让下面所有 useMemo 全部失效；
+  // 这里固定引用，课表数据真正变化时才重算。
+  const courses = useMemo(() => data?.courses ?? [], [data]);
   const times: ScheduleTimes | null = data?.times ?? null;
   const totalWeeks = Math.max(1, data?.totalWeeks || data?.maxWeek || 20);
   const today = todayIndex(now);

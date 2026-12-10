@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api, readApiCache, errorMessage } from '../api';
 import { downloadFile, type DownloadPhase } from '../lib/download';
@@ -8,12 +8,14 @@ import { useConfirm } from './ConfirmDialog';
 import { ExportButton } from './ExportButton';
 import { Award, ClipboardList, TrendingUp } from './Icons';
 import { EmptyState, ErrorState, LoadingState, PendingState } from './StateViews';
-import { ProgressEntry } from './ProgressEntry';
-import { ProgressView } from './ProgressView';
-import { CourseGrades } from './CourseGrades';
-import { GradeEntry } from './GradeEntry';
-import { InternshipLogs } from './InternshipLogs';
 import type { ModuleKey, RosterClass } from '../types';
+
+// 这几个模块只在切到对应页签时才用到，拆成独立 chunk，首屏只下载课表所需代码。
+const ProgressEntry = lazy(() => import('./ProgressEntry').then((m) => ({ default: m.ProgressEntry })));
+const ProgressView = lazy(() => import('./ProgressView').then((m) => ({ default: m.ProgressView })));
+const CourseGrades = lazy(() => import('./CourseGrades').then((m) => ({ default: m.CourseGrades })));
+const GradeEntry = lazy(() => import('./GradeEntry').then((m) => ({ default: m.GradeEntry })));
+const InternshipLogs = lazy(() => import('./InternshipLogs').then((m) => ({ default: m.InternshipLogs })));
 
 interface ModuleColumn {
   label: string;
@@ -314,10 +316,18 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
     setGradeTab(next);
   };
 
+  const moduleFallback = (
+    <div className="panel-card">
+      <LoadingState message="正在加载模块…" />
+    </div>
+  );
+
   if (module === 'internship') {
     return (
       <div className="subpage">
-        <InternshipLogs term={term} onUnauthorized={onUnauthorized} />
+        <Suspense fallback={moduleFallback}>
+          <InternshipLogs term={term} onUnauthorized={onUnauthorized} />
+        </Suspense>
       </div>
     );
   }
@@ -343,11 +353,13 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
             查看教学进度
           </button>
         </div>
-        {progressTab === 'entry' ? (
-          <ProgressEntry term={term} onUnauthorized={onUnauthorized} onDirtyChange={(dirty) => { setProgressDirty(dirty); onDirtyChange?.(dirty); }} />
-        ) : (
-          <ProgressView term={term} onUnauthorized={onUnauthorized} />
-        )}
+        <Suspense fallback={moduleFallback}>
+          {progressTab === 'entry' ? (
+            <ProgressEntry term={term} onUnauthorized={onUnauthorized} onDirtyChange={(dirty) => { setProgressDirty(dirty); onDirtyChange?.(dirty); }} />
+          ) : (
+            <ProgressView term={term} onUnauthorized={onUnauthorized} />
+          )}
+        </Suspense>
       </div>
     );
   }
@@ -373,15 +385,17 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
             成绩录入
           </button>
         </div>
-        {gradeTab === 'export' ? (
-          <CourseGrades term={term} onUnauthorized={onUnauthorized} />
-        ) : (
-          <GradeEntry
-            term={term}
-            onUnauthorized={onUnauthorized}
-            onDirtyChange={(dirty) => { setGradeDirty(dirty); onDirtyChange?.(dirty); }}
-          />
-        )}
+        <Suspense fallback={moduleFallback}>
+          {gradeTab === 'export' ? (
+            <CourseGrades term={term} onUnauthorized={onUnauthorized} />
+          ) : (
+            <GradeEntry
+              term={term}
+              onUnauthorized={onUnauthorized}
+              onDirtyChange={(dirty) => { setGradeDirty(dirty); onDirtyChange?.(dirty); }}
+            />
+          )}
+        </Suspense>
       </div>
     );
   }

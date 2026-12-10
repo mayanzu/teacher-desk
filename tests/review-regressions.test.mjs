@@ -183,7 +183,7 @@ async function componentModule(file) {
         ? `export const ErrorBoundary = ({ children }) => children;`
         : path === 'react/jsx-runtime'
         ? `export const Fragment = 'fragment'; export const jsx = (type, props) => ({type, props}); export const jsxs = jsx;`
-        : `export const memo = fn => fn; export const useState = v => globalThis.__reviewHooks.state(v); export const useRef = v => globalThis.__reviewHooks.ref(v); export const useEffect = (fn, deps) => globalThis.__reviewHooks.effect(fn,deps); export const useCallback = (fn,deps) => globalThis.__reviewHooks.memo(fn,deps); export const useMemo = (fn,deps) => globalThis.__reviewHooks.memoValue(fn,deps);` }));
+        : `export const memo = fn => fn; export const lazy = fn => fn; export const Suspense = ({ children }) => children; export const useState = v => globalThis.__reviewHooks.state(v); export const useRef = v => globalThis.__reviewHooks.ref(v); export const useEffect = (fn, deps) => globalThis.__reviewHooks.effect(fn,deps); export const useCallback = (fn,deps) => globalThis.__reviewHooks.memo(fn,deps); export const useMemo = (fn,deps) => globalThis.__reviewHooks.memoValue(fn,deps);` }));
     }}],
   });
   return import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text + '\n//# sourceURL=component-test.js').toString('base64'));

@@ -36,7 +36,7 @@ export function CourseGrades({ term, onUnauthorized }: CourseGradesProps) {
     force: () => forceFor(refreshToken),
     onUnauthorized,
   });
-  const classes = classesResource.data?.items ?? [];
+  const classes = useMemo(() => classesResource.data?.items ?? [], [classesResource.data]);
   const loading = classesResource.loading;
   const error = classesResource.error;
   const warning = classesResource.warning;

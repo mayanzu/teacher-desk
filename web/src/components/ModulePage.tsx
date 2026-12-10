@@ -208,7 +208,9 @@ function GenericFeatureTable({ module, term, onUnauthorized }: GenericProps) {
                   {[0, 1, 2].map((row) => (
                     <tr key={row} className="is-placeholder">
                       {config.columns.map((column) => (
-                        <td key={column.key}>{row === 0 ? '待接入' : '—'}</td>
+                        <td key={column.key} className={column.align === 'num' ? 'is-num' : undefined}>
+                          {row === 0 ? '待接入' : '—'}
+                        </td>
                       ))}
                     </tr>
                   ))}
@@ -220,7 +222,10 @@ function GenericFeatureTable({ module, term, onUnauthorized }: GenericProps) {
         )}
 
         {!loading && !error && !pending && rows.length === 0 && (
-          <EmptyState title={`暂无${config.title}数据`} message={note || '接口已就绪，但本次没有返回任何记录。'} />
+          <EmptyState
+            title={`暂无${config.title}数据`}
+            message={note || '教务系统这次没有返回任何记录，换个学期或稍后再看看。'}
+          />
         )}
 
         {!loading && !error && !pending && rows.length > 0 && (
@@ -229,7 +234,7 @@ function GenericFeatureTable({ module, term, onUnauthorized }: GenericProps) {
               <thead>
                 <tr>
                   {config.columns.map((column) => (
-                    <th key={column.key} scope="col">
+                    <th key={column.key} scope="col" className={column.align === 'num' ? 'is-num' : undefined}>
                       {column.label}
                     </th>
                   ))}
@@ -263,18 +268,20 @@ function GenericFeatureTable({ module, term, onUnauthorized }: GenericProps) {
                     <strong>{item.courseName}</strong>
                     <span>{item.className}</span>
                   </div>
-                  <ExportButton
-                    className="kbtn primary"
-                    label="导出点名册 PDF"
-                    pendingLabel="正在生成点名册…"
-                    onExport={(report) => download(api.rosterPdfUrl(term, item.kcdm, item.skbjdm), `点名册-${item.skbjdm}.pdf`, report)}
-                  />
-                  <ExportButton
-                    className="kbtn ghost"
-                    label="CSV"
-                    pendingLabel="正在导出 CSV…"
-                    onExport={(report) => download(api.rosterExportUrl(term, item.kcdm, item.skbjdm), `点名册-${item.skbjdm}.csv`, report)}
-                  />
+                  <div className="roster-actions">
+                    <ExportButton
+                      className="kbtn primary"
+                      label="导出 PDF"
+                      pendingLabel="正在生成 PDF…"
+                      onExport={(report) => download(api.rosterPdfUrl(term, item.kcdm, item.skbjdm), `点名册-${item.skbjdm}.pdf`, report)}
+                    />
+                    <ExportButton
+                      className="kbtn ghost"
+                      label="导出 CSV"
+                      pendingLabel="正在导出 CSV…"
+                      onExport={(report) => download(api.rosterExportUrl(term, item.kcdm, item.skbjdm), `点名册-${item.skbjdm}.csv`, report)}
+                    />
+                  </div>
                 </div>
               ))}
             </div>

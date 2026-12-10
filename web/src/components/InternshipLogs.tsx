@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, readApiCache, errorMessage, isUnauthorized } from '../api';
 import { useCachedResource } from '../lib/useCachedResource';
 import { useRefreshRequest, useRefreshConsumer } from '../lib/useRefreshRequest';
+import { useConfirm } from './ConfirmDialog';
 import { Award, RefreshCw } from './Icons';
 import { EmptyState, ErrorState, LoadingState } from './StateViews';
 import { InternshipDetailDialog, type InternshipDetailState } from './internship/InternshipDetailDialog';
@@ -28,6 +29,7 @@ interface InternshipLogsProps {
 export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
   const { token, requestRefresh } = useRefreshRequest(`internship:${term}`);
   const { forceFor } = useRefreshConsumer();
+  const confirm = useConfirm();
   const [typeFilter, setTypeFilter] = useState<'all' | InternshipLogType>('all');
   const [query, setQuery] = useState('');
   const [onlyUnreviewed, setOnlyUnreviewed] = useState(false);
@@ -71,8 +73,11 @@ export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
     });
   }, [data, submitted]);
 
+  // 写回范围始终是「本学期全部待评阅记录」，不受下方筛选影响，
+  // 可用性也按全量待评阅数判断，而不是当前筛选结果。
   const unreviewed = items.filter((item) => !item.reviewed).length;
-  const allReviewed = items.length > 0 && unreviewed === 0;
+  const noRecords = items.length === 0;
+  const canWriteBack = Boolean(data) && unreviewed > 0;
 
   const gradeMap = useMemo(
     () => new Map((grade?.items ?? []).map((item) => [keyOf(item), item])),
@@ -128,6 +133,15 @@ export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
   }, [term, onUnauthorized]);
 
   const runGrade = async () => {
+    if (grading) return;
+    // 写回是写进原版教务评阅的正式动作：先把范围和条数讲清楚，再动手。
+    const ok = await confirm({
+      title: '确认写回原版评阅',
+      message: `将本学期全部 ${unreviewed} 条待评阅记录自动评分并写回原版教务评阅（不受下方筛选影响）。写回后无法在本页撤回，已评阅的记录不会被覆盖。`,
+      confirmText: '确认写回',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setGrading(true);
     setGradeError('');
     try {
@@ -191,14 +205,20 @@ export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
             </span>
           )}
           <button
-            className="kbtn internship-grade-btn"
+            className={'kbtn danger internship-grade-btn' + (grading ? ' is-busy' : '')}
             type="button"
             onClick={runGrade}
-            disabled={grading || loading || !data || allReviewed}
-            title="会直接提交到原版教务评阅，已评阅记录不会被覆盖"
+            disabled={grading || loading || !canWriteBack}
+            title={canWriteBack
+              ? `将本学期 ${unreviewed} 条待评阅记录写回原版教务评阅`
+              : noRecords ? '本学期没有实习记录' : '本学期没有待评阅的记录'}
           >
             <Award aria-hidden="true" />
-            {grading ? '批阅并写回中…' : allReviewed ? '全部已批阅' : grade ? '重新批阅并写回' : '一键批阅并写回'}
+            {grading
+              ? '批阅并写回中…'
+              : unreviewed === 0
+                ? (noRecords ? '暂无可批阅记录' : '全部已批阅')
+                : grade ? '重新批阅并写回' : '一键批阅并写回'}
           </button>
           {grade && (
             <button className="kbtn" type="button" onClick={openGrade}>
@@ -258,6 +278,7 @@ export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
               <label className="internship-search">
                 <span className="visually-hidden">搜索实习日志</span>
                 <input
+                  className="search-input"
                   type="search"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}

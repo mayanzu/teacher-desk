@@ -312,19 +312,24 @@
 }
 
 .roster-item > div { flex: 1 1 150px; min-width: 0; }
-.roster-item > a:first-of-type { margin-left: auto; }
 .roster-item strong { display: block; font-size: var(--text-body); font-weight: 900; }
 .roster-item span { font-size: var(--text-small); font-weight: 700; color: var(--secondary); }
 .roster-item .kbtn { min-height: 44px; padding: 7px 12px; font-size: var(--text-small); }
+/* 两个导出按钮放进同一组：窄卡片里整组换行，不会一个在右上角、一个掉到左下角 */
 .roster-item .roster-actions {
   flex: none;
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
   margin-left: auto;
 }
 .roster-item .roster-actions .kbtn { justify-content: center; }
+@media (max-width: 520px) {
+  .roster-item .roster-actions { width: 100%; margin-left: 0; }
+  .roster-item .roster-actions .kbtn { flex: 1 1 auto; }
+}
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 860px) {
@@ -384,8 +389,10 @@
 .ge-panel { display: flex; flex-direction: column; }
 .ge-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
 .ge-search { display: flex; align-items: center; gap: 8px; font-size: var(--text-small); font-weight: 800; color: var(--secondary); }
-.ge-search .ge-input { width: 190px; }
+.ge-search .search-input { width: 190px; }
 .ge-check { display: flex; align-items: center; gap: 6px; font-size: var(--text-small); font-weight: 800; color: var(--secondary); }
+/* 复选框给固定尺寸，别被通用 input 规则拉成高瘦的一条 */
+.ge-check input[type="checkbox"] { width: 18px; height: 18px; flex: none; accent-color: var(--red); }
 .ge-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
 .ge-toolbar-count { font-size: var(--text-small); font-weight: 800; color: var(--secondary); }
 .ge-bulk-toggle.is-active { background: var(--yellow-soft); border-color: var(--ink); }
@@ -427,8 +434,14 @@
 .ge-table-wrap { max-height: 64vh; margin-top: 12px; }
 .ge-table { min-width: 1080px; }
 .ge-table th small { display: block; margin-top: 2px; font-size: 10px; font-weight: 700; color: var(--secondary); }
-.ge-table th, .ge-table td { padding: 6px 8px; }
+/* 紧凑密度由模块层决定：这里要比公共的 .data-table tbody td 更具体，
+   否则表体的 11×15px 会盖掉 6×8px，表头与表体留白对不上。 */
+.ge-table thead th,
+.ge-table tbody tr > td { padding: 6px 8px; }
 .ge-table td { vertical-align: middle; }
+/* 同理，姓名/学号的层级要压过公共单元格里的 400 字重和正文号 */
+.ge-table tbody td.ge-name { font-weight: 900; }
+.ge-table tbody td.ge-id { font-size: 12px; }
 .ge-name { font-weight: 900; white-space: nowrap; }
 .ge-id { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; white-space: nowrap; }
 .ge-class { max-width: 220px; overflow: hidden; font-size: 12px; color: var(--secondary); text-overflow: ellipsis; white-space: nowrap; }
@@ -452,6 +465,8 @@
 .ge-remark { min-width: 84px; text-align: left; }
 .ge-note { min-width: 110px; text-align: left; }
 
+/* 保存栏贴着面板下沿：负外边距按面板内边距变量取，
+   平板档面板收窄到 15px 时分隔线仍止于面板内边缘，不会伸出去。 */
 .ge-savebar {
   position: sticky;
   bottom: 0;
@@ -461,8 +476,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin: 14px -22px -22px;
-  padding: 12px 22px;
+  margin: 14px calc(var(--panel-pad, 22px) * -1) calc(var(--panel-pad, 22px) * -1);
+  padding: 12px var(--panel-pad, 22px);
   background: var(--paper-2);
   border-top: 3px solid var(--ink);
 }
@@ -476,7 +491,7 @@
   .ge-course-main { flex-basis: 100%; }
   .ge-course-main span { white-space: normal; }
   .ge-search { flex: 1 1 100%; }
-  .ge-search .ge-input { flex: 1; width: auto; }
+  .ge-search .search-input { flex: 1; width: auto; }
   .ge-toolbar-count { margin-left: 0; }
   .ge-toolbar-actions { width: 100%; justify-content: space-between; margin-left: 0; }
   .ge-bulk-controls { align-items: flex-start; flex-direction: column; }
@@ -486,7 +501,7 @@
   .ge-bulk-actions .kbtn { flex: 1; }
   .ge-head { flex-wrap: wrap; }
   .ge-counts { justify-content: flex-start; flex-wrap: wrap; gap: 10px; text-align: left; }
-  .ge-savebar { margin: 12px -15px -15px; padding: 10px 15px; }
+  .ge-savebar { margin-top: 12px; }
   .ge-save-actions { width: 100%; }
   .ge-save-actions .kbtn { flex: 1; }
 }

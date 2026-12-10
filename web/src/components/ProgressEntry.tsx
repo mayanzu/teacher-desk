@@ -214,9 +214,10 @@ export function ProgressEntry({ term, onUnauthorized, onDirtyChange }: ProgressE
     if (invalidHours) { setError(invalidHours); return; }
     const token = requestId.current;
     const ok = await confirm({
-      title: '提交教学进度',
-      message: `将「${selected.className}」的教学进度表提交到教务系统，提交后可能无法自行修改。`,
-      confirmText: '提交',
+      title: '确认提交教学进度',
+      message: `将「${selected.className}」的教学进度表正式提交到教务系统。提交后可能无法自行修改，需要更正要联系教学管理。`,
+      confirmText: '确认提交进度',
+      tone: 'danger',
     });
     // 确认框打开期间教学班可能已被切换，别把确认结果用到另一份数据上。
     if (!ok || token !== requestId.current) return;
@@ -362,9 +363,10 @@ export function ProgressEntry({ term, onUnauthorized, onDirtyChange }: ProgressE
               </button>
             );
           })}
-          {listLoading && <LoadingState message="正在加载教学班…" />}
-          {classes.length === 0 && !listLoading && !error && <EmptyState title="暂无教学进度录入任务" message="本学期没有需要录入的教学班。" />}
         </div>
+        {/* 加载与空态放在班级网格之外：留在网格里只会占第一格，窄成一条 */}
+        {listLoading && <LoadingState message="正在加载教学班…" />}
+        {classes.length === 0 && !listLoading && !error && <EmptyState title="暂无教学进度录入任务" message="本学期没有需要录入的教学班。" />}
 
         {error && <ErrorState title="录入数据加载失败" message={error} onRetry={() => selected ? void openClass(selected) : requestRefresh()} />}
         {loading && <LoadingState message="正在载入录入表单…" />}

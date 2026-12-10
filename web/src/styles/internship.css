@@ -64,9 +64,8 @@
   background: var(--yellow-soft);
 }
 
-.internship-note {
-  margin: 0;
-}
+/* 提示条在工作区里由 flex gap 决定间距，贴着上下文的那一条不再叠加外边距 */
+.internship-workspace .notice-bar { margin-bottom: 0; }
 
 .internship-toolbar {
   display: flex;
@@ -148,7 +147,9 @@
   white-space: nowrap;
 }
 
-.internship-table-wrap { overflow: auto; }
+/* 长表外框复用公共 .table-skeleton：限高 + 吸顶表头 + 键盘可横向滚动，
+   原来只有 overflow:auto，表格和内容一起长，滚到下面就看不到列名了。 */
+.internship-table-wrap { margin-top: 0; }
 
 .internship-table {
   min-width: 1080px;
@@ -243,16 +244,17 @@
 
 .internship-suggestion:hover { background: var(--yellow); border-color: var(--ink); }
 
+/* 写回是不可撤销的正式写入，用警示色，和筛选标签的黄色区分开 */
 .internship-grade-btn {
-  background: var(--yellow) !important;
   box-shadow: 3px 3px 0 var(--ink);
 }
-
 .internship-grade-btn:disabled {
   opacity: .55;
   box-shadow: none;
-  cursor: wait;
+  cursor: not-allowed;
 }
+/* 只有请求真的在跑才是等待光标；不可用状态是「不能点」而不是「排队中」 */
+.internship-grade-btn.is-busy:disabled { cursor: progress; }
 
 
 .internship-detail-btn {
@@ -573,11 +575,31 @@
   box-shadow: 2px 2px 0 var(--ink);
 }
 
-.internship-modal-foot { align-items: flex-start; }
+/* 弹窗底部操作区：之前只有 align-items / flex-direction，没有 display，
+   整条都是普通流式布局——说明文字从卡片最左侧开始，按钮阴影被卡片裁掉。 */
+.internship-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 18px 14px;
+  background: var(--paper-3);
+  border-top: 2px solid var(--line-soft);
+}
+.internship-modal-foot > span {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: 700;
+  line-height: 1.5;
+}
+.internship-modal-foot .kbtn { flex: 0 0 auto; }
 
 @media (max-width: 760px) {
-  .internship-head { display: block; }
-  .internship-head-actions { margin-top: 10px; }
+  .internship-head { flex-direction: column; align-items: stretch; }
+  .internship-head-actions { margin-top: 0; }
   .internship-actions { justify-content: flex-start; }
   .internship-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .internship-modal { width: 100%; max-height: 94vh; }
@@ -586,6 +608,8 @@
   .internship-grade-row-head { align-items: flex-start; }
   .internship-grade-score { margin-left: 0; }
   .internship-grade-title { flex-basis: 100%; white-space: normal; }
-  .internship-modal-foot { flex-direction: column; }
+  /* 窄屏上下排列：说明在上、按钮在下并铺满 */
+  .internship-modal-foot { flex-direction: column; align-items: stretch; }
+  .internship-modal-foot .kbtn { width: 100%; }
 }
 

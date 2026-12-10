@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { AlertTriangle, Info, Wrench } from './Icons';
+import { Diagnostics } from './Diagnostics';
 
 export function LoadingState({ message = '正在加载…' }: { message?: string }) {
   return (
@@ -10,7 +11,18 @@ export function LoadingState({ message = '正在加载…' }: { message?: string
   );
 }
 
-export function ErrorState({ title = '出错了', message, onRetry }: { title?: string; message: string; onRetry?: () => void }) {
+export function ErrorState({
+  title = '出错了',
+  message,
+  detail,
+  onRetry,
+}: {
+  title?: string;
+  message: string;
+  /** 技术细节（接口路径、原始报错等），默认收起。 */
+  detail?: string | null;
+  onRetry?: () => void;
+}) {
   return (
     <div className="state-box is-error" role="alert">
       <span className="state-icon" aria-hidden="true">
@@ -18,6 +30,7 @@ export function ErrorState({ title = '出错了', message, onRetry }: { title?: 
       </span>
       <strong className="state-title">{title}</strong>
       <p className="state-message">{message}</p>
+      <Diagnostics detail={detail} />
       {onRetry && (
         <button className="kbtn primary" type="button" onClick={onRetry}>
           重试

@@ -195,8 +195,9 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
     return () => window.removeEventListener('beforeunload', handler);
   }, [dirty]);
 
-  // 一次遍历拿到三项统计，避免大表格上扫三遍。
-  const { filled, missing, invalid } = useMemo(
+  // 一次遍历拿到四项统计，避免大表格上扫四遍。
+  // completed 与 missing 互为补数，界面统一用「已完成 / 待补全」这一组数字。
+  const { filled, missing, invalid, completed } = useMemo(
     () => summarizeRows(rows, grid?.columns ?? null),
     [rows, grid],
   );
@@ -426,12 +427,12 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
       return;
     }
     const tip = mode === 'submit'
-      ? `提交后 ${rows.length} 名学生的成绩将进入教务正式成绩，之后可能无法自行修改。`
-      : '暂存只保存为教务草稿，不会提交给学生。';
+      ? `提交后 ${rows.length} 名学生的成绩将进入教务正式成绩，之后可能无法自行修改，需要更正要联系教学管理。`
+      : '暂存只保存为教务草稿，不会提交给学生，之后可以继续修改。';
     const ok = await confirm({
-      title: mode === 'submit' ? '提交成绩' : '暂存成绩',
+      title: mode === 'submit' ? '确认提交正式成绩' : '暂存成绩草稿',
       message: tip,
-      confirmText: mode === 'submit' ? '提交' : '暂存',
+      confirmText: mode === 'submit' ? '确认提交成绩' : '暂存草稿',
       tone: mode === 'submit' ? 'danger' : 'default',
     });
     // 确认框打开期间列表/表格可能已经切换或开始保存，别把旧数据提交上去。
@@ -509,8 +510,8 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
             {grid?.course.composition && <p className="ge-composition">{grid.course.composition}</p>}
           </div>
           <div className="ge-counts">
-            <span><b>{filled}</b>/{rows.length} 已填</span>
-            {missing > 0 && <span className="ge-missing">{missing} 人未完成</span>}
+            <span><b>{completed}</b>/{rows.length} 已完成</span>
+            {missing > 0 && <span className="ge-missing">{missing} 人待补全</span>}
           </div>
         </div>
 
@@ -531,7 +532,7 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
               <label className="ge-search">
                 <span>查找学生</span>
                 <input
-                  className="ge-input"
+                  className="search-input"
                   type="search"
                   placeholder="姓名 / 学号 / 班级"
                   value={query}
@@ -540,7 +541,7 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
               </label>
               <label className="ge-check">
                 <input type="checkbox" checked={onlyMissing} onChange={(event) => setOnlyMissing(event.target.checked)} />
-                只看未完成
+                只看待补全
               </label>
               <div className="ge-toolbar-actions">
                 <span className="ge-toolbar-count">显示 {filteredRows.length}/{rows.length}</span>
@@ -602,7 +603,7 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
                   {filteredRows.length === 0 && (
                     <tr className="is-placeholder">
                       <td colSpan={4 + visibleKeys.length + 3}>
-                        {onlyMissing ? '没有未完成的学生' : '没有匹配的学生'}
+                        {onlyMissing ? '没有待补全的学生' : '没有匹配的学生'}
                       </td>
                     </tr>
                   )}
@@ -627,17 +628,18 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
 
             <div className="ge-savebar">
               <span>
-                共 {rows.length} 人 · 已填 {filled} 人
+                共 {rows.length} 人 · 已完成 {completed} 人
+                {missing > 0 && <b className="ge-missing"> · {missing} 人待补全</b>}
+                {filled < completed && <span> · 已开始填写 {filled} 人</span>}
                 {dirty && <b className="ge-unsaved"> · 未保存</b>}
                 {invalid > 0 && <b className="ge-missing"> · {invalid} 个成绩格式有误</b>}
-                {missing > 0 && <b className="ge-missing"> · {missing} 人未完成</b>}
               </span>
               <div className="ge-save-actions">
                 <button className="kbtn ghost" type="button" disabled={Boolean(saving) || !dirty} title={dirty ? undefined : '没有修改需要暂存'} onClick={() => { void submit('save'); }}>
-                  {saving === 'save' ? '正在暂存…' : '暂存'}
+                  {saving === 'save' ? '正在暂存…' : '暂存草稿'}
                 </button>
-                <button className="kbtn primary" type="button" disabled={Boolean(saving) || Boolean(missing) || Boolean(invalid)} onClick={() => { void submit('submit'); }}>
-                  {saving === 'submit' ? '正在提交…' : '提交成绩'}
+                <button className="kbtn danger" type="button" disabled={Boolean(saving) || Boolean(missing) || Boolean(invalid)} onClick={() => { void submit('submit'); }}>
+                  {saving === 'submit' ? '正在提交…' : '确认提交成绩'}
                 </button>
               </div>
             </div>

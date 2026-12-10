@@ -211,9 +211,11 @@
 }
 
 /* ---------- 顶部提示条 ---------- */
+/* 横向边距与页顶间距都交给所在布局：提示条自身不再带负外边距，
+   否则下一块内容会压住它的描边和阴影；面板内则统一留 12px。 */
 .notice-bar {
-  max-width: var(--layout-width);
-  margin: 22px auto -12px;
+  width: 100%;
+  margin: 0 0 18px;
   padding: 12px 16px;
   color: var(--red-strong);
   background: var(--warn-bg);
@@ -224,8 +226,10 @@
   font-size: var(--text-body);
   font-weight: 800;
   line-height: 1.7;
+  overflow-wrap: anywhere;
 }
 .notice-bar b {
+  display: inline-block;
   margin-right: 8px;
   padding: 2px 7px;
   color: var(--paper-2);
@@ -233,8 +237,120 @@
   border-radius: 6px;
   font-size: var(--text-small);
 }
-@media (max-width: 760px) {
-  .notice-bar { margin: 14px 14px -8px; }
+/* 提示条里的重试按钮：压低高度并垂直居中，阴影才不会顶出提示条下沿 */
+.notice-bar .kbtn {
+  min-height: 34px;
+  margin-left: 10px;
+  padding: 4px 12px;
+  font-size: var(--text-small);
+  vertical-align: middle;
+}
+.panel-card > .notice-bar { margin-bottom: 12px; }
+/* 顶层提示条与下方内容用同一条横向栅格，手机端左右边缘才对得齐 */
+.notice-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: var(--layout-width);
+  margin: auto;
+  padding: 14px 28px 0;
+}
+.notice-section .notice-bar { margin-bottom: 0; }
+@media (max-width: 860px) {
+  .notice-section { padding: 12px 14px 0; }
+}
+
+/* ---------- 公共标题区 ---------- */
+/* 标题外观挂在类上，不依赖 h1/h2：不同模块用不同标签也能得到同一套标题。 */
+.section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.section-kicker {
+  margin: 0 0 6px;
+  color: var(--red-strong);
+  font-size: var(--text-small);
+  font-weight: 900;
+  letter-spacing: .08em;
+}
+.section-title {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: clamp(26px, 3.2vw, 40px);
+  font-weight: 900;
+  letter-spacing: -.02em;
+  line-height: 1.3;
+  text-shadow: 3px 3px 0 var(--yellow);
+}
+.section-sub {
+  margin: 6px 0 0;
+  color: var(--secondary);
+  font-size: var(--text-body);
+  font-weight: 800;
+  line-height: 1.7;
+}
+/* 与 .section-heading h2 的手机端尺寸保持一致 */
+@media (max-width: 860px) {
+  .section-title { font-size: 27px; }
+}
+
+/* ---------- 搜索框 ---------- */
+/* 全站统一的搜索控件：左对齐、40px 高、聚焦时红描边 + 黑轮廓。 */
+.search-input {
+  width: 100%;
+  height: 40px;
+  padding: 6px 12px;
+  color: var(--ink);
+  background: var(--paper-2);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-control);
+  font: 700 var(--text-small) var(--font);
+  text-align: left;
+}
+.search-input::placeholder { color: var(--fg-3); }
+.search-input:focus {
+  background: #fff;
+  border-color: var(--red);
+  outline: 3px solid var(--ink);
+  outline-offset: 1px;
+  box-shadow: 3px 3px 0 var(--red);
+}
+
+/* ---------- 诊断详情 ---------- */
+/* 技术信息默认收起，首行只对教师说影响和下一步。 */
+.diagnostics {
+  margin-top: 8px;
+  font-size: var(--text-small);
+  font-weight: 700;
+}
+.diagnostics summary {
+  width: fit-content;
+  padding: 3px 9px;
+  color: var(--secondary);
+  background: var(--paper-3);
+  border: 2px solid var(--line-soft);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.diagnostics summary:hover { color: var(--ink); border-color: var(--ink); }
+.diagnostics pre {
+  margin: 8px 0 0;
+  padding: 9px 11px;
+  color: var(--fg-2);
+  background: var(--paper-3);
+  border: 2px dashed var(--line-soft);
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- 数据表格（模块骨架，与课表卡片同一套语言） ---------- */

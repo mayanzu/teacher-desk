@@ -1,8 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import { api, errorMessage, isUnauthorized, readApiCache } from '../api';
-import { useRefreshConsumer, useRefreshRequest } from '../lib/useRefreshRequest';
-import { Award, RefreshCw, XIcon } from './Icons';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api, readApiCache, errorMessage, isUnauthorized } from '../api';
+import { useCachedResource } from '../lib/useCachedResource';
+import { useRefreshRequest, useRefreshConsumer } from '../lib/useRefreshRequest';
+import { Award, RefreshCw } from './Icons';
 import { EmptyState, ErrorState, LoadingState } from './StateViews';
+import { InternshipDetailDialog, type InternshipDetailState } from './internship/InternshipDetailDialog';
+import { InternshipGradeDialog, type InternshipGradeStats } from './internship/InternshipGradeDialog';
+import { InternshipTable } from './internship/InternshipTable';
+import { bandFor, exportCsv, keyOf, typeLabel } from '../lib/internship';
 import type {
   InternshipGradeData,
   InternshipGradeItem,
@@ -11,170 +16,83 @@ import type {
   InternshipLogType,
 } from '../types';
 
-const TYPES: Record<InternshipLogType, { label: string }> = {
-  weekly: { label: '周总结' },
-  monthly: { label: '月总结' },
-  daily: { label: '实习日志' },
-};
-
 interface InternshipLogsProps {
   term: string;
   onUnauthorized: () => void;
 }
 
-interface DetailState {
-  item: InternshipLogItem;
-  loading: boolean;
-  error: string;
-  content: string;
-  note: string;
-}
-
-function typeLabel(type: InternshipLogType): string {
-  return TYPES[type]?.label || type;
-}
-
-function keyOf(item: Pick<InternshipLogItem, 'type' | 'id'>): string {
-  return `${item.type}:${item.id}`;
-}
-
-function bandFor(score: number | null): string {
-  if (score === null) return '未评分';
-  if (score >= 90) return '优秀';
-  if (score >= 80) return '良好';
-  if (score >= 70) return '中等';
-  return '及格';
-}
-
-function dateText(item: InternshipLogItem): string {
-  if (item.period) return item.period;
-  return item.submittedAt || '—';
-}
-
-function reviewTimeText(value: string | null): string {
-  if (!value) return '';
-  if (!value.includes('T')) return value;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).replaceAll('/', '-');
-}
-
-function csvCell(value: unknown): string {
-  let text = String(value ?? '').replace(/\r?\n/g, ' ');
-  if (!/^-?\d+(?:\.\d+)?$/.test(text) && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
-  return `"${text.replaceAll('"', '""')}"`;
-}
-
-function exportCsv(items: Array<InternshipLogItem | InternshipGradeItem>, filename: string): void {
-  const header = ['类型', '学号', '姓名', '标题', '实习基地', '岗位', '日期', '提交时间', '评阅状态', '分数', '评价时间', '评语'];
-  const body = items.map((item) => [
-    typeLabel(item.type),
-    item.studentId,
-    item.name,
-    item.title,
-    item.company,
-    item.position,
-    item.period || '',
-    item.submittedAt || '',
-    item.reviewed ? '已评阅' : '未评阅',
-    item.score ?? '',
-    item.reviewedAt || '',
-    item.comment || '',
-  ]);
-  const csv = '\uFEFF' + [header.map(csvCell).join(','), ...body.map((row) => row.map(csvCell).join(','))].join('\r\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
-
+/**
+ * 实习周志：读取原版教务的周总结/月总结/实习日志，一键批阅后写回原版评阅与分数。
+ * 列表数据走 useCachedResource；写回成功的记录用本地补丁叠加，避免再拉一次整表。
+ */
 export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
-  const cached = readApiCache<InternshipLogsData>('internship/logs', term);
-  const [data, setData] = useState<InternshipLogsData | undefined>(cached);
-  const [loading, setLoading] = useState(!cached);
-  const [error, setError] = useState('');
+  const { token, requestRefresh } = useRefreshRequest(`internship:${term}`);
+  const { forceFor } = useRefreshConsumer();
   const [typeFilter, setTypeFilter] = useState<'all' | InternshipLogType>('all');
   const [query, setQuery] = useState('');
   const [onlyUnreviewed, setOnlyUnreviewed] = useState(false);
-  const [detail, setDetail] = useState<DetailState | null>(null);
+  const [detail, setDetail] = useState<InternshipDetailState | null>(null);
   const [grade, setGrade] = useState<InternshipGradeData | null>(null);
   const [gradeOpen, setGradeOpen] = useState(false);
   const [grading, setGrading] = useState(false);
   const [gradeError, setGradeError] = useState('');
-  const { token, requestRefresh } = useRefreshRequest(`internship:${term}`);
-  const { forceFor } = useRefreshConsumer();
+  const [submitted, setSubmitted] = useState<Map<string, InternshipGradeItem>>(() => new Map());
 
-  useEffect(() => {
-    let cancelled = false;
-    const force = forceFor(token);
-    const snapshot = readApiCache<InternshipLogsData>('internship/logs', term);
-    setLoading(force || !snapshot);
-    setError('');
-    if (snapshot) setData(snapshot);
-    api.internshipLogs(term, { refresh: force })
-      .then((next) => {
-        if (cancelled) return;
-        setData(next);
-        setLoading(false);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setLoading(false);
-        if (isUnauthorized(err)) {
-          onUnauthorized();
-          return;
-        }
-        setError(errorMessage(err));
-      });
-    return () => { cancelled = true; };
-  }, [term, token, forceFor, onUnauthorized]);
+  const { data, loading, error } = useCachedResource<InternshipLogsData>({
+    key: `internship/logs:${term}:${token}`,
+    readCache: () => readApiCache<InternshipLogsData>('internship/logs', term),
+    load: (refresh) => api.internshipLogs(term, { refresh }),
+    force: () => forceFor(token),
+    onUnauthorized,
+  });
 
   useEffect(() => {
     setGrade(null);
     setGradeOpen(false);
+    setSubmitted(new Map());
   }, [term]);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (detail) setDetail(null);
-      if (gradeOpen) setGradeOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [detail, gradeOpen]);
-
-  const items = data?.items ?? [];
   const counts = data?.counts ?? { weekly: 0, monthly: 0, daily: 0 };
+
+  // 写回成功的记录在本地直接标记为已评阅，不必等下一次同步。
+  const items = useMemo(() => {
+    const list = data?.items ?? [];
+    if (submitted.size === 0) return list;
+    return list.map((item) => {
+      const next = submitted.get(keyOf(item));
+      if (!next) return item;
+      return {
+        ...item,
+        reviewed: true,
+        score: next.score ?? item.score,
+        comment: next.comment || item.comment,
+        reviewedAt: next.writeBack?.submittedAt || item.reviewedAt,
+      };
+    });
+  }, [data, submitted]);
+
   const unreviewed = items.filter((item) => !item.reviewed).length;
   const allReviewed = items.length > 0 && unreviewed === 0;
+
   const gradeMap = useMemo(
     () => new Map((grade?.items ?? []).map((item) => [keyOf(item), item])),
     [grade],
   );
-  const gradeStats = useMemo(() => {
-    const graded = (grade?.items ?? []).filter((item) => item.score !== null && Number.isFinite(item.score));
+
+  const gradeStats = useMemo<InternshipGradeStats>(() => {
+    const list = grade?.items ?? [];
     const distribution: Record<string, number> = { 优秀: 0, 良好: 0, 中等: 0, 及格: 0, 未评分: 0 };
     let sum = 0;
-    for (const item of grade?.items ?? []) {
-      distribution[bandFor(item.score)] = (distribution[bandFor(item.score)] || 0) + 1;
-      if (item.score !== null && Number.isFinite(item.score)) sum += item.score;
+    let count = 0;
+    for (const item of list) {
+      const band = bandFor(item.score);
+      distribution[band] = (distribution[band] || 0) + 1;
+      if (item.score !== null && Number.isFinite(item.score)) {
+        sum += item.score;
+        count += 1;
+      }
     }
-    return {
-      count: graded.length,
-      average: graded.length ? Math.round((sum / graded.length) * 10) / 10 : null,
-      distribution,
-    };
+    return { count, average: count ? Math.round((sum / count) * 10) / 10 : null, distribution };
   }, [grade]);
 
   const filtered = useMemo(() => {
@@ -189,7 +107,7 @@ export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
     });
   }, [items, onlyUnreviewed, query, typeFilter]);
 
-  const openDetail = async (item: InternshipLogItem) => {
+  const openDetail = useCallback(async (item: InternshipLogItem) => {
     setDetail({ item, loading: true, error: '', content: '', note: '' });
     try {
       const result = await api.internshipLogDetail(term, item.type, item.id, item.title);
@@ -207,40 +125,21 @@ export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
       }
       setDetail((current) => (current?.item.id === item.id ? { ...current, loading: false, error: errorMessage(err) } : current));
     }
-  };
-
-  const applySubmittedToData = (result: InternshipGradeData) => {
-    const submitted = new Map(
-      result.items
-        .filter((item) => item.writeBack?.status === 'submitted')
-        .map((item) => [keyOf(item), item]),
-    );
-    if (!submitted.size) return;
-    setData((current) => {
-      if (!current) return current;
-      return {
-        ...current,
-        items: current.items.map((item) => {
-          const next = submitted.get(keyOf(item));
-          if (!next) return item;
-          return {
-            ...item,
-            reviewed: true,
-            score: next.score ?? item.score,
-            comment: next.comment || item.comment,
-            reviewedAt: next.writeBack?.submittedAt || item.reviewedAt,
-          };
-        }),
-      };
-    });
-  };
+  }, [term, onUnauthorized]);
 
   const runGrade = async () => {
     setGrading(true);
     setGradeError('');
     try {
       const result = await api.internshipGrade(term, false, true);
-      applySubmittedToData(result);
+      const submittedItems = result.items.filter((item) => item.writeBack?.status === 'submitted');
+      if (submittedItems.length) {
+        setSubmitted((current) => {
+          const next = new Map(current);
+          for (const item of submittedItems) next.set(keyOf(item), item);
+          return next;
+        });
+      }
       setGrade(result);
       setGradeOpen(true);
     } catch (err) {
@@ -254,7 +153,7 @@ export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
     }
   };
 
-  const updateGrade = (key: string, patch: Partial<Pick<InternshipGradeItem, 'score' | 'comment'>>) => {
+  const updateGrade = useCallback((key: string, patch: Partial<Pick<InternshipGradeItem, 'score' | 'comment'>>) => {
     setGrade((current) => {
       if (!current) return current;
       return {
@@ -266,11 +165,13 @@ export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
         }),
       };
     });
-  };
+  }, []);
 
-  const changeType = (next: 'all' | InternshipLogType) => {
-    setTypeFilter(next);
-  };
+  const openGrade = useCallback(() => setGradeOpen(true), []);
+  const closeGrade = useCallback(() => setGradeOpen(false), []);
+  const closeDetail = useCallback(() => setDetail(null), []);
+
+  const detailSuggestion = detail ? gradeMap.get(keyOf(detail.item)) : undefined;
 
   return (
     <section className="section internship-logs" aria-labelledby="internship-title">
@@ -300,7 +201,7 @@ export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
             {grading ? '批阅并写回中…' : allReviewed ? '全部已批阅' : grade ? '重新批阅并写回' : '一键批阅并写回'}
           </button>
           {grade && (
-            <button className="kbtn" type="button" onClick={() => setGradeOpen(true)}>
+            <button className="kbtn" type="button" onClick={openGrade}>
               查看批阅结果
             </button>
           )}
@@ -345,7 +246,7 @@ export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
                   type="button"
                   role="tab"
                   aria-selected={typeFilter === type}
-                  onClick={() => changeType(type)}
+                  onClick={() => setTypeFilter(type)}
                 >
                   {type === 'all' ? '全部' : typeLabel(type)}
                   <span>{type === 'all' ? data.total : counts[type]}</span>
@@ -380,258 +281,31 @@ export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
               action={<button className="kbtn" type="button" onClick={requestRefresh}>重新同步</button>}
             />
           ) : (
-            <div className="internship-table-wrap">
-              <table className="data-table internship-table">
-                <thead>
-                  <tr>
-                    <th scope="col">类型</th>
-                    <th scope="col">学号</th>
-                    <th scope="col">姓名</th>
-                    <th scope="col">标题</th>
-                    <th scope="col">实习基地 / 岗位</th>
-                    <th scope="col">日期</th>
-                    <th scope="col">评阅</th>
-                    <th scope="col"><span className="visually-hidden">操作</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map((item) => {
-                    const suggestion = gradeMap.get(keyOf(item));
-                    return (
-                      <tr key={`${item.type}:${item.id}`}>
-                        <td><span className={`internship-type is-${item.type}`}>{typeLabel(item.type)}</span></td>
-                        <td className="internship-mono">{item.studentId}</td>
-                        <td>{item.name}</td>
-                        <td>
-                          <span className="internship-title-cell" title={item.title}>{item.title || '—'}</span>
-                          {item.logCount !== null && <small>已提交 {item.logCount} 篇</small>}
-                        </td>
-                        <td>
-                          <span className="internship-company">{item.company || '—'}</span>
-                          {item.position && <small>{item.position}</small>}
-                        </td>
-                        <td>{dateText(item)}</td>
-                        <td>
-                          <div className="internship-review-stack">
-                            {item.reviewed ? (
-                              <span className="internship-review is-done">已评阅{item.score !== null ? ` · ${item.score}` : ''}</span>
-                            ) : (
-                              <span className="internship-review is-pending">未评阅</span>
-                            )}
-                            {suggestion && !item.reviewed && (
-                              <button
-                                className="internship-suggestion"
-                                type="button"
-                                title={suggestion.comment}
-                                onClick={() => setGradeOpen(true)}
-                              >
-                                {suggestion.writeBack?.status === 'failed'
-                                  ? `写回失败 ${suggestion.score ?? '—'} 分`
-                                  : suggestion.writeBack?.status === 'skipped'
-                                    ? `未写回 ${suggestion.score ?? '—'} 分`
-                                    : `建议 ${suggestion.score ?? '—'} 分`}
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                        <td>
-                          <button className="internship-detail-btn" type="button" onClick={() => openDetail(item)}>
-                            查看正文
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-              <p className="internship-footnote">数据来源：原版教务系统「实习指导 → 实习过程」。一键批阅会把分数和评语直接写回原版评阅；已评阅记录不会覆盖。</p>
-            </div>
+            <InternshipTable
+              items={filtered}
+              gradeMap={gradeMap}
+              onOpenDetail={openDetail}
+              onOpenGrade={openGrade}
+            />
           )}
         </div>
       )}
 
-      {detail && (
-        <div className="internship-modal" role="presentation" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setDetail(null);
-        }}>
-          <div className="internship-modal-card" role="dialog" aria-modal="true" aria-labelledby="internship-detail-title">
-            <div className="internship-modal-head">
-              <div>
-                <span className={`internship-type is-${detail.item.type}`}>{typeLabel(detail.item.type)}</span>
-                <h2 id="internship-detail-title">{detail.item.title || '实习日志'}</h2>
-              </div>
-              <button className="icon-button" type="button" aria-label="关闭" onClick={() => setDetail(null)}>
-                <XIcon aria-hidden="true" />
-              </button>
-            </div>
-            <div className="internship-detail-meta">
-              <span>{detail.item.name} · {detail.item.studentId}</span>
-              <span>{dateText(detail.item)}</span>
-              {detail.item.reviewed && <span>已评阅{detail.item.score !== null ? ` · ${detail.item.score} 分` : ''}</span>}
-              {detail.item.reviewedAt && <span>{reviewTimeText(detail.item.reviewedAt)}</span>}
-            </div>
-            {detail.item.comment && (
-              <div className="internship-detail-comment">
-                <b>原版评语</b>
-                <p>{detail.item.comment}</p>
-              </div>
-            )}
-            {(() => {
-              const suggestion = gradeMap.get(keyOf(detail.item));
-              if (!suggestion) return null;
-              return (
-                <div className="internship-detail-comment is-suggestion">
-                  <b>{suggestion.writeBack?.status === 'submitted' ? '已写回原版' : '自动批阅结果'} · {suggestion.score ?? '—'} 分</b>
-                  <p>{suggestion.comment}</p>
-                </div>
-              );
-            })()}
-            <div className="internship-detail-body">
-              {detail.loading && <LoadingState message="正在读取正文…" />}
-              {!detail.loading && detail.error && <ErrorState title="正文读取失败" message={detail.error} onRetry={() => openDetail(detail.item)} />}
-              {!detail.loading && !detail.error && (
-                detail.content ? <pre>{detail.content}</pre> : <p className="internship-empty-body">{detail.note || '这条记录没有可读取的正文。'}</p>
-              )}
-            </div>
-            <div className="internship-modal-foot">
-              <span>正文来自原版教务系统</span>
-              <button className="kbtn" type="button" onClick={() => setDetail(null)}>关闭</button>
-            </div>
-          </div>
-        </div>
-      )}
+      <InternshipDetailDialog
+        detail={detail}
+        suggestion={detailSuggestion}
+        onClose={closeDetail}
+        onRetry={(item) => { void openDetail(item); }}
+      />
 
-      {gradeOpen && grade && (
-        <div className="internship-modal internship-grade-modal" role="presentation" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setGradeOpen(false);
-        }}>
-          <div className="internship-modal-card internship-grade-card" role="dialog" aria-modal="true" aria-labelledby="internship-grade-title">
-            <div className="internship-modal-head">
-              <div>
-                <p className="section-kicker">自动批阅 · 直接写回原版</p>
-                <h2 id="internship-grade-title">批阅结果</h2>
-              </div>
-              <button className="icon-button" type="button" aria-label="关闭" onClick={() => setGradeOpen(false)}>
-                <XIcon aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="internship-grade-summary">
-              <div><span>已写回</span><b>{grade.submitted ?? 0}</b></div>
-              <div><span>平均分</span><b>{gradeStats.average ?? '—'}</b></div>
-              <div><span>优秀</span><b>{gradeStats.distribution['优秀'] || 0}</b></div>
-              <div><span>良好</span><b>{gradeStats.distribution['良好'] || 0}</b></div>
-              <div><span>中等 / 及格</span><b>{(gradeStats.distribution['中等'] || 0) + (gradeStats.distribution['及格'] || 0)}</b></div>
-              {(grade.submitFailed ?? 0) > 0 && <div className="is-danger"><span>写回失败</span><b>{grade.submitFailed}</b></div>}
-              {grade.skipped > 0 && <div className="is-muted"><span>原版已评</span><b>{grade.skipped}</b></div>}
-              {(grade.submitSkipped ?? 0) > 0 && <div className="is-muted"><span>未写回</span><b>{grade.submitSkipped}</b></div>}
-            </div>
-
-            {(grade.note || grade.failed > 0) && (
-              <p className="notice-bar internship-note" role="status">
-                <b>批阅提示</b>{grade.note || `${grade.failed} 条正文读取失败，已跳过。`}
-              </p>
-            )}
-
-            <p className="internship-grade-hint">
-              已按建议直接提交到原版教务；提交成功的记录已锁定，不会重复提交。分数按正文表现生成，有材料最低 80 分。
-              {grade.skipped > 0 && ` 原版已评阅 ${grade.skipped} 条未覆盖。`}
-              {(grade.submitFailed ?? 0) > 0 && ' 写回失败的记录仍为待评阅，再点一次“重新批阅并写回”即可重试。'}
-            </p>
-
-            <div className="internship-grade-list">
-              {grade.items.length === 0 ? (
-                <p className="internship-empty-body">没有需要自动批阅的记录。</p>
-              ) : grade.items.map((item) => {
-                const locked = item.writeBack?.status === 'submitted';
-                return (
-                <article
-                  className={`internship-grade-row${locked ? ' is-submitted' : ''}${item.writeBack?.status === 'failed' ? ' is-writeback-failed' : ''}`}
-                  key={keyOf(item)}
-                >
-                  <div className="internship-grade-row-head">
-                    <span className={`internship-type is-${item.type}`}>{typeLabel(item.type)}</span>
-                    <b>{item.name}</b>
-                    <span className="internship-mono">{item.studentId}</span>
-                    <span className="internship-grade-title" title={item.title}>{item.title || '—'}</span>
-                    <label className="internship-grade-score">
-                      <span>{locked ? '已写回' : '建议分'}</span>
-                      <input
-                        type="number"
-                        min={80}
-                        max={100}
-                        step={1}
-                        value={item.score ?? ''}
-                        readOnly={locked}
-                        onChange={(event) => {
-                          const raw = event.target.value;
-                          if (raw === '') {
-                            updateGrade(keyOf(item), { score: null });
-                            return;
-                          }
-                          const score = Number(raw);
-                          if (Number.isFinite(score)) updateGrade(keyOf(item), { score });
-                        }}
-                        onBlur={() => {
-                          if (item.score !== null && !locked) {
-                            updateGrade(keyOf(item), { score: Math.max(80, Math.min(100, item.score)) });
-                          }
-                        }}
-                      />
-                    </label>
-                    <span className={'internship-band is-' + bandFor(item.score)}>{bandFor(item.score)}</span>
-                  </div>
-                  {item.writeBack && (
-                    <p className={`internship-writeback is-${item.writeBack.status}`}>
-                      {item.writeBack.status === 'submitted'
-                        ? `已提交到原版评阅 · ${item.writeBack.score ?? item.score ?? '—'} 分`
-                        : item.writeBack.status === 'failed'
-                          ? `写回失败：${item.writeBack.error || '原版未确认'}`
-                          : `未写回：${item.writeBack.reason || '不满足写回条件'}`}
-                    </p>
-                  )}
-                  {item.error && <p className="internship-grade-error">{item.error}</p>}
-                  <textarea
-                    className={`internship-grade-comment${locked ? ' is-locked' : ''}`}
-                    rows={3}
-                    readOnly={locked}
-                    value={item.comment}
-                    onChange={(event) => updateGrade(keyOf(item), { comment: event.target.value })}
-                    aria-label={`${item.name}的评语`}
-                  />
-                  <div className="internship-grade-meta">
-                    {'metrics' in item && item.metrics ? (
-                      <>
-                        <span>正文 {item.metrics.length} 字</span>
-                        <span>具体性 {item.metrics.specificity}/6</span>
-                        <span>反思 {item.metrics.reflection}/5</span>
-                        {item.metrics.repetition > 0 && <span>重复度 {Math.round(item.metrics.repetition * 100)}%</span>}
-                      </>
-                    ) : null}
-                    {item.reasons?.map((reason) => <span key={reason}>{reason}</span>)}
-                  </div>
-                </article>
-                );
-              })}
-            </div>
-
-            <div className="internship-modal-foot">
-              <span>提交成功的分数和评语已写入原版；失败记录可再次点击“重新批阅并写回”重试。</span>
-              <div className="internship-grade-actions">
-                <button
-                  className="kbtn"
-                  type="button"
-                  onClick={() => exportCsv(grade.items, `实习周志-批阅-${new Date().toISOString().slice(0, 10)}.csv`)}
-                  disabled={!grade.items.length}
-                >
-                  导出 CSV
-                </button>
-                <button className="kbtn is-primary" type="button" onClick={() => setGradeOpen(false)}>完成</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <InternshipGradeDialog
+        open={gradeOpen}
+        grade={grade}
+        stats={gradeStats}
+        onClose={closeGrade}
+        onUpdate={updateGrade}
+        onExport={() => grade && exportCsv(grade.items, `实习周志-批阅-${new Date().toISOString().slice(0, 10)}.csv`)}
+      />
     </section>
   );
 }

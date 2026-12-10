@@ -274,20 +274,25 @@
   line-height: 1.5;
 }
 
+/* 模态框本体是原生 <dialog>：焦点陷阱、Esc 关闭、背景惰化交给浏览器，
+   这里只负责尺寸与外观。 */
 .internship-modal {
-  position: fixed;
-  z-index: 80;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  background: rgb(20 20 20 / 55%);
+  width: min(860px, 96vw);
+  max-width: none;
+  max-height: min(86vh, 760px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
 }
+.internship-modal::backdrop { background: rgb(20 20 20 / 55%); }
+.internship-modal.internship-grade-modal { width: min(980px, 96vw); max-height: min(90vh, 860px); }
 
 .internship-modal-card {
   display: flex;
   flex-direction: column;
-  width: min(860px, 96vw);
+  width: 100%;
   max-height: min(86vh, 760px);
   overflow: hidden;
   background: var(--paper);
@@ -370,7 +375,7 @@
 }
 
 .internship-grade-card {
-  width: min(980px, 96vw);
+  width: 100%;
   max-height: min(90vh, 860px);
 }
 
@@ -575,7 +580,7 @@
   .internship-head-actions { margin-top: 10px; }
   .internship-actions { justify-content: flex-start; }
   .internship-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .internship-modal { padding: 10px; }
+  .internship-modal { width: 100%; max-height: 94vh; }
   .internship-modal-card { width: 100%; max-height: 94vh; box-shadow: 4px 4px 0 var(--ink); }
   .internship-grade-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .internship-grade-row-head { align-items: flex-start; }

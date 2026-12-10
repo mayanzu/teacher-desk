@@ -216,9 +216,11 @@ export function InternshipLogs({ term, onUnauthorized }: InternshipLogsProps) {
             <Award aria-hidden="true" />
             {grading
               ? '批阅并写回中…'
-              : unreviewed === 0
-                ? (noRecords ? '暂无可批阅记录' : '全部已批阅')
-                : grade ? '重新批阅并写回' : '一键批阅并写回'}
+              : loading
+                ? '读取中…'
+                : unreviewed === 0
+                  ? (noRecords ? '暂无可批阅记录' : '全部已批阅')
+                  : grade ? '重新批阅并写回' : '一键批阅并写回'}
           </button>
           {grade && (
             <button className="kbtn" type="button" onClick={openGrade}>

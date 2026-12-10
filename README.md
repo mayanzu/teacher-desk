@@ -1,6 +1,6 @@
 # 教师工作台（教务系统现代化前端）
 
-把难看的 KINGOSOFT 教务系统换成漫画风的工作台：**喜鹊儿扫码登录**，后端代理 + 页面解析成 JSON，前端全新 UI。提供查询看板与教学进度录入；数据由所部署的服务器代理访问教务系统。
+把难看的 KINGOSOFT 教务系统换成漫画风的工作台：**喜鹊儿扫码登录**，后端代理 + 页面解析成 JSON，前端全新 UI。提供查询看板、教学进度录入、成绩录入，读取原版教务系统里的实习周志/月志，并可按正文自动评分、写评语并直接写回原版评阅；数据由所部署的服务器代理访问教务系统。
 
 ## 架构
 
@@ -143,6 +143,12 @@ docker run -d --name teacher-desk \
 | `GET /api/progress/copy-classes?term=&kcdm=&skbjdm=&xnxq=` | 指定学期下可复制的来源教学班 |
 | `GET /api/progress/copy?kcdm=&xnxq=&source=` | 复制指定教学班的进度内容（`EnterTeachingTaskPlanByKcAction.do?hidOption=SYNSKBJ`） |
 | `GET /api/grades?term=2026,0` | 成绩登记册（合并环节成绩 / 毕业设计（论文）成绩 / 补考成绩；无记录时返回空并附提示） |
+| `GET /api/grade-entry/classes?term=2026,0` | 分课程按上课班级录入成绩：本学期可录入/已提交的课程列表（含已提交、暂存人数） |
+| `GET /api/grade-entry/grid?term=&kcdm=&skbjdm=…` | 某教学班的学生成绩表（动态列、五级制/百分制、隐藏保存字段） |
+| `POST /api/grade-entry/save` | 保存/提交成绩到 `InputScoreBySKBJAction.do`（GBK 表单编码；默认预览，`confirm:true` 才写入教务） |
+| `GET /api/internship/logs?term=2026,0` | 从原版教务系统「实习指导 → 实习过程」读取周总结、月总结、实习日志列表（只读，返回学号/姓名/标题/基地/岗位/提交时间/评阅状态/分数） |
+| `GET /api/internship/logs/detail?term=&type=&id=&title=` | 读取单条周总结/月总结正文（原版 `RJNR` 内容接口，只读）；实习日志暂无独立正文接口时返回空正文提示 |
+| `POST /api/internship/grade` | 一键批阅并直接写回：读取待批阅正文，按篇幅/结构/具体性/反思/量化/岗位匹配/重复度生成分数和评语，并逐条提交到原版周总结/月总结评阅（`writeBack:true`）；正文有材料最低 80 分，正文缺失按 60 分且不自动写回；默认跳过原版已评阅记录 |
 | `GET /api/course-grades/classes?term=2026,0` | 分课程按行政班级查看成绩：本学期可查看成绩的课程/班级列表 |
 | `GET /api/course-grades?term=&kcdm=&bjdm=&bjmc=&flag=1&dyfs=dl` | 某课程/班级的成绩明细（`flag=1` 原始成绩、`flag=2` 有效成绩；`dyfs=dl` 单栏、`sl` 双栏） |
 | `GET /api/course-grades/export/excel?…` | 导出原始成绩（原版 `.xls`，直接代理教务导出） |
@@ -170,10 +176,13 @@ server/
     ├── progress.mjs        教学进度（查看 / 录入 / 复制 / 导出）
     ├── grades-register.mjs 成绩登记册
     ├── course-grades.mjs   分课程按行政班级（查看 / 导出 PDF、Excel）
+    ├── grade-entry.mjs     分课程按上课班级（成绩录入 / 暂存 / 提交）
     ├── roster.mjs          学生点名册与打印
+    ├── internship-logs.mjs 实习周总结 / 月总结 / 实习日志（原版抓取 + 评阅写回）
+    ├── internship-grade.mjs 实习周志/月志自动批阅规则（80 分起评 + 评语）
     └── index.mjs           统一出口（barrel）
 web/
-├── src/components/  界面组件
+├── src/components/  界面组件（含 InternshipLogs 实习周志页）
 ├── src/lib/         纯函数工具（查询缓存、刷新语义、下载生命周期等）
 ├── src/styles/      样式
 └── src/api.ts       前端 API 客户端
@@ -212,10 +221,11 @@ ssh root@<router> "docker compose up -d"               # 使用仓库内 docker-
 - [x] **录入学期教学进度表**（教学班按班级名称展示 → 编辑授课内容 → 一键复制往期/其他班级进度 → 直接提交）
 - [x] 成绩（环节成绩 / 毕业设计（论文）成绩 / 补考成绩，按学期合并展示）
 - [x] **成绩导出**（主控 > 成绩录入 > 查看学生成绩 > 查看课程成绩 > 分课程按行政班级）：选课程/班级导出原始成绩 `.xls` 与**原版格式 PDF**；成绩明细为二级菜单
-- [ ] 成绩录入（占位，开发中）
+- [x] **成绩录入**（分课程按上课班级：选课程 → 按学生录入平时/期中/期末/技能/综合成绩与备注 → 暂存或提交；五级制自动换算、支持 Excel 批量粘贴与回车跳格、提交前校验完整性）
+- [x] **实习周志**（从原版教务系统「实习指导 → 实习过程」读取周总结、月总结、实习日志；支持按学期/类型/学生筛选、查看原版正文与评阅状态、一键批阅并直接写回原版评阅，可导出 CSV；有材料最低 80 分，正文缺失 60 分且不自动写回）
 - [x] Docker 部署到软路由（linux/arm64 单进程 Node 容器，宿主机 8088）
 
-> 录入属于写操作：`POST /api/progress/entry` 默认只返回提交预览，必须显式带 `confirm: true` 才会真正提交到教务系统。
+> 录入属于写操作：`POST /api/progress/entry`、`POST /api/grade-entry/save` 默认只返回提交预览，必须显式带 `confirm: true` 才会真正提交到教务系统。实习周志是明确的一键写回功能：`POST /api/internship/grade` 带 `writeBack:true` 时会把成功的分数和评语直接提交到原版评阅；原版已评阅记录默认跳过，不覆盖。
 
 > 仅用于登录本人账号、查看本人权限内的数据。
 

@@ -296,6 +296,9 @@
   vertical-align: middle;
 }
 .data-table tbody tr:last-child > td { border-bottom: 0; }
+/* 数字列右对齐：竖向比对学时、人数、学分时比居中或左对齐好读得多。 */
+.data-table th.is-num,
+.data-table td.is-num { text-align: right; }
 .data-table tbody tr:nth-child(even) > td { background: var(--paper-3); }
 .data-table tbody tr:hover > td,
 .data-table tbody tr:focus-within > td { background: var(--yellow-soft); }

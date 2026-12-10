@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { ClipboardList } from './Icons';
 
@@ -64,18 +64,18 @@ export const MemoPanel = memo(function MemoPanel({ userId }: { userId: string })
   const tearTimers = useRef(new Map<string, number>());
   const tearingRef = useRef<string[]>([]);
 
-  const persist = (list: MemoNote[]) => {
+  const persist = useCallback((list: MemoNote[]) => {
     try {
       localStorage.setItem(storageKey, JSON.stringify(list));
       setStorageError('');
     } catch {
       setStorageError('便利贴无法保存到浏览器，请复制内容备份。');
     }
-  };
+  }, [storageKey]);
 
   useEffect(() => {
     persist(notes.filter((note) => !tearingRef.current.includes(note.id)));
-  }, [notes, storageKey]);
+  }, [notes, persist]);
 
   useEffect(
     () => () => {

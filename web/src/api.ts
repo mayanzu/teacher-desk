@@ -2,6 +2,13 @@ import { query, clearQueryCache, peekQuery, peekQueryEntry, cacheGeneration, inv
 import type {
   CourseGradeClassesData,
   CourseGradesData,
+  GradeEntryClassesData,
+  GradeEntryGridData,
+  GradeEntrySaveResult,
+  InternshipGradeData,
+  InternshipLogDetail,
+  InternshipLogsData,
+  InternshipLogType,
   LoginStart,
   LoginState,
   ModuleKey,
@@ -159,6 +166,33 @@ export const api = {
     request<ProgressCopyData>(
       `/api/progress/copy?kcdm=${encodeURIComponent(kcdm)}&xnxq=${encodeURIComponent(xnxq)}&source=${encodeURIComponent(source)}`,
     ),
+  gradeEntryClasses: (term: string, options?: CacheOptions) =>
+    request<GradeEntryClassesData>(withRefresh(`/api/grade-entry/classes?term=${encodeURIComponent(term)}`, options)),
+  gradeEntryGrid: (term: string, kcdm: string, skbjdm: string, options?: CacheOptions) =>
+    request<GradeEntryGridData>(
+      withRefresh(`/api/grade-entry/grid?term=${encodeURIComponent(term)}&kcdm=${encodeURIComponent(kcdm)}&skbjdm=${encodeURIComponent(skbjdm)}`, options),
+    ),
+  gradeEntrySave: async (body: unknown) => {
+    const epoch = cacheGeneration();
+    const result = await request<GradeEntrySaveResult>('/api/grade-entry/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const status = result?.data ? String(result.data.status ?? '') : '';
+    if (epoch === cacheGeneration() && status === '200') invalidateQueries('/api/grade-entry');
+    return result;
+  },
+  internshipLogs: (term: string, options?: CacheOptions) =>
+    request<InternshipLogsData>(withRefresh(`/api/internship/logs?term=${encodeURIComponent(term)}`, options)),
+  internshipLogDetail: (term: string, type: InternshipLogType, id: string, title = '') =>
+    request<InternshipLogDetail>(`/api/internship/logs/detail?${new URLSearchParams({ term, type, id, title }).toString()}`),
+  internshipGrade: (term: string, includeReviewed = false, writeBack = false) =>
+    request<InternshipGradeData>(withRefresh('/api/internship/grade', { refresh: true }), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ term, includeReviewed, writeBack }),
+    }),
   courseGradeClasses: (term: string, options?: CacheOptions) => {
     if (options?.refresh) invalidateQueries('/api/course-grades?');
     return request<CourseGradeClassesData>(withRefresh(`/api/course-grades/classes?term=${encodeURIComponent(term)}`, options));

@@ -171,11 +171,19 @@ async function componentModule(file) {
     plugins: [{ name: 'isolated-react', setup(b) {
       b.onResolve({ filter: /^react(?:\/jsx-runtime)?$/ }, (args) => ({ path: args.path, namespace: 'review' }));
       b.onResolve({ filter: /(?:^|\/)api$/ }, () => ({ path: 'api', namespace: 'review' }));
+      // 确认弹窗与错误边界有独立的 vitest 用例覆盖；这里只验证数据流，给它们最小替身。
+      // __reviewConfirm 未设置时一律「确认」，与旧的 window.confirm = () => true 行为一致。
+      b.onResolve({ filter: /(?:^|\/)ConfirmDialog$/ }, () => ({ path: 'ConfirmDialog', namespace: 'review' }));
+      b.onResolve({ filter: /(?:^|\/)ErrorBoundary$/ }, () => ({ path: 'ErrorBoundary', namespace: 'review' }));
       b.onLoad({ filter: /.*/, namespace: 'review' }, ({ path }) => ({ contents: path === 'api'
         ? `export const clearApiCache = () => {}; export const preloadTerm = () => () => {}; export const readApiCache = (...args) => globalThis.__reviewCache?.(...args); export const readApiCacheEntry = (...args) => globalThis.__reviewCacheEntry?.(...args); export class ApiError extends Error { constructor(message, status) { super(message); this.name = 'ApiError'; this.status = status; } } export const api = new Proxy({}, {get: (_, key) => (...args) => globalThis.__reviewApi[key](...args)}); export const isUnauthorized = e => e.status === 401; export const errorMessage = e => e.message; export const isUnimplemented = e => e.status === 501;`
+        : path === 'ConfirmDialog'
+        ? `export const useConfirm = () => (options) => globalThis.__reviewConfirm ? globalThis.__reviewConfirm(options) : Promise.resolve(true); export const ConfirmProvider = ({ children }) => children;`
+        : path === 'ErrorBoundary'
+        ? `export const ErrorBoundary = ({ children }) => children;`
         : path === 'react/jsx-runtime'
         ? `export const Fragment = 'fragment'; export const jsx = (type, props) => ({type, props}); export const jsxs = jsx;`
-        : `export const memo = fn => fn; export const useState = v => globalThis.__reviewHooks.state(v); export const useRef = v => globalThis.__reviewHooks.ref(v); export const useEffect = (fn, deps) => globalThis.__reviewHooks.effect(fn,deps); export const useCallback = (fn,deps) => globalThis.__reviewHooks.memo(fn,deps); export const useMemo = (fn,deps) => globalThis.__reviewHooks.memoValue(fn,deps);` }));
+        : `export const memo = fn => fn; export const lazy = fn => fn; export const Suspense = ({ children }) => children; export const useState = v => globalThis.__reviewHooks.state(v); export const useRef = v => globalThis.__reviewHooks.ref(v); export const useEffect = (fn, deps) => globalThis.__reviewHooks.effect(fn,deps); export const useCallback = (fn,deps) => globalThis.__reviewHooks.memo(fn,deps); export const useMemo = (fn,deps) => globalThis.__reviewHooks.memoValue(fn,deps);` }));
     }}],
   });
   return import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text + '\n//# sourceURL=component-test.js').toString('base64'));
@@ -595,4 +603,41 @@ test('刷新失败不隐藏已显示数据，只给非阻塞提示（R06）', as
     );
     child.unmount();
   } finally { view.unmount(); globalThis.window = oldWindow; }
+});
+
+test('取消确认框时教学进度不会被提交', async () => {
+  const { ProgressEntry } = await componentModule('web/src/components/ProgressEntry.tsx');
+  let saved = 0;
+  globalThis.__reviewApi = {
+    progressClasses: async () => ({ items: [{ classCode: 'A', className: 'A班', params: { kcdm: 'A' } }] }),
+    progressEntry: async () => ({ meta: {}, rows: [{ week: '1', content: '内容', hours: '2', subId: 'a1' }] }),
+    progressSave: async () => { saved += 1; return { data: { status: '200' } }; },
+  };
+  globalThis.__reviewCache = () => undefined;
+  globalThis.__reviewConfirm = () => Promise.resolve(false);
+  const oldWindow = globalThis.window;
+  globalThis.window = {
+    setInterval: () => 0, clearInterval: () => {}, setTimeout: () => 0, clearTimeout: () => {},
+    addEventListener() {}, removeEventListener() {},
+  };
+  const view = harness(ProgressEntry, { term: '2026,0', onUnauthorized: () => {} });
+  try {
+    view.render(); await tick(); let tree = view.render();
+    nodes(tree, (n) => n.props?.className === 'entry-class' || n.props?.className?.startsWith('entry-class '))[0].props.onClick();
+    await tick(); tree = view.render(); await tick(); tree = view.render();
+
+    nodes(tree, (n) => n.type === 'button' && String(n.props.children).includes('提交到教务系统'))[0].props.onClick();
+    await tick(); await tick();
+    assert.equal(saved, 0, '用户取消后不能提交到教务');
+
+    // 换成「确认」后同一路径必须真的提交，确认框没有把提交逻辑吞掉。
+    globalThis.__reviewConfirm = () => Promise.resolve(true);
+    nodes(view.render(), (n) => n.type === 'button' && String(n.props.children).includes('提交到教务系统'))[0].props.onClick();
+    await tick(); await tick();
+    assert.equal(saved, 1, '用户确认后必须提交');
+  } finally {
+    view.unmount();
+    delete globalThis.__reviewConfirm;
+    globalThis.window = oldWindow;
+  }
 });

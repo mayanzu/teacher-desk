@@ -1,19 +1,27 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { api, readApiCache, errorMessage, isUnauthorized, isUnimplemented } from '../api';
+import { api, readApiCache, errorMessage } from '../api';
 import { downloadFile, type DownloadPhase } from '../lib/download';
+import { useCachedResource } from '../lib/useCachedResource';
 import { useRefreshRequest, useRefreshConsumer } from '../lib/useRefreshRequest';
+import { useConfirm } from './ConfirmDialog';
 import { ExportButton } from './ExportButton';
 import { Award, ClipboardList, TrendingUp } from './Icons';
 import { EmptyState, ErrorState, LoadingState, PendingState } from './StateViews';
-import { ProgressEntry } from './ProgressEntry';
-import { ProgressView } from './ProgressView';
-import { CourseGrades } from './CourseGrades';
 import type { ModuleKey, RosterClass } from '../types';
+
+// 这几个模块只在切到对应页签时才用到，拆成独立 chunk，首屏只下载课表所需代码。
+const ProgressEntry = lazy(() => import('./ProgressEntry').then((m) => ({ default: m.ProgressEntry })));
+const ProgressView = lazy(() => import('./ProgressView').then((m) => ({ default: m.ProgressView })));
+const CourseGrades = lazy(() => import('./CourseGrades').then((m) => ({ default: m.CourseGrades })));
+const GradeEntry = lazy(() => import('./GradeEntry').then((m) => ({ default: m.GradeEntry })));
+const InternshipLogs = lazy(() => import('./InternshipLogs').then((m) => ({ default: m.InternshipLogs })));
 
 interface ModuleColumn {
   label: string;
   key: string;
+  /** num 列右对齐，便于竖向比对数字；默认左对齐。 */
+  align?: 'num';
 }
 
 interface ModuleConfig {
@@ -24,7 +32,7 @@ interface ModuleConfig {
   placeholder: string;
 }
 
-const MODULES: Record<ModuleKey, ModuleConfig> = {
+const MODULES: Record<Exclude<ModuleKey, 'internship'>, ModuleConfig> = {
   tasks: {
     title: '教学任务',
     sub: '本学期下达的教学任务、教学班与合班信息',
@@ -34,8 +42,8 @@ const MODULES: Record<ModuleKey, ModuleConfig> = {
       { label: '课程号', key: 'courseCode' },
       { label: '上课班级', key: 'classNames' },
       { label: '周次', key: 'weeks' },
-      { label: '学时', key: 'hours' },
-      { label: '人数', key: 'students' },
+      { label: '学时', key: 'hours', align: 'num' },
+      { label: '人数', key: 'students', align: 'num' },
       { label: '考核', key: 'exam' },
     ],
     placeholder: '任务清单将在后端解析完成后自动呈现',
@@ -62,11 +70,11 @@ const MODULES: Record<ModuleKey, ModuleConfig> = {
       { label: '成绩册', key: 'type' },
       { label: '名称', key: 'name' },
       { label: '环节类别/轮次', key: 'category' },
-      { label: '学分', key: 'credit' },
-      { label: '周数/学时', key: 'weeks' },
+      { label: '学分', key: 'credit', align: 'num' },
+      { label: '周数/学时', key: 'weeks', align: 'num' },
       { label: '行政班级', key: 'className' },
       { label: '组次', key: 'group' },
-      { label: '人数', key: 'students' },
+      { label: '人数', key: 'students', align: 'num' },
     ],
     placeholder: '成绩数据将在后端解析完成后自动呈现',
   },
@@ -77,6 +85,23 @@ interface FeaturePayload {
   note?: string;
 }
 
+/** 单元格文本：空值统一显示为破折号，数字原样输出不做千分位。 */
+function cellText(value: unknown): string {
+  if (value === null || value === undefined) return '—';
+  const text = String(value);
+  return text || '—';
+}
+
+/** 行主键：优先用后端给的稳定 id，避免刷新后整表重挂载。 */
+function rowKey(row: Record<string, unknown>, index: number): string {
+  for (const key of ['id', 'kcdm', 'courseCode', 'skbjdm', 'week']) {
+    const value = row[key];
+    if (typeof value === 'string' && value) return `${key}:${value}`;
+    if (typeof value === 'number') return `${key}:${value}`;
+  }
+  return `row:${index}`;
+}
+
 interface GenericProps {
   module: 'tasks' | 'grades';
   term: string;
@@ -85,17 +110,18 @@ interface GenericProps {
 
 function GenericFeatureTable({ module, term, onUnauthorized }: GenericProps) {
   const config = MODULES[module];
-  const cached = readApiCache<FeaturePayload>(module, term);
-  const [loading, setLoading] = useState(!cached);
-  const [error, setError] = useState('');
-  const [warning, setWarning] = useState('');
-  const [pending, setPending] = useState(false);
-  const [pendingMessage, setPendingMessage] = useState('');
-  const [rows, setRows] = useState<Record<string, unknown>[]>((cached?.items ?? []) as Record<string, unknown>[]);
-  const [note, setNote] = useState(cached?.note ?? '');
   const { token: refreshToken, requestRefresh } = useRefreshRequest(`${module}:${term}`);
   const { forceFor } = useRefreshConsumer();
   const { forceFor: forceForRoster } = useRefreshConsumer();
+  const { data, loading, error, warning, pending } = useCachedResource<FeaturePayload>({
+    key: `${module}:${term}:${refreshToken}`,
+    readCache: () => readApiCache<FeaturePayload>(module, term),
+    load: (refresh) => api.feature(module, term, { refresh }) as Promise<FeaturePayload>,
+    force: () => forceFor(refreshToken),
+    onUnauthorized,
+  });
+  const rows = (data?.items ?? []) as Record<string, unknown>[];
+  const note = data?.note ?? '';
   const [rosterClasses, setRosterClasses] = useState<RosterClass[]>(readApiCache<{ items: RosterClass[] }>('roster/classes', term)?.items ?? []);
   const [downloadError, setDownloadError] = useState('');
 
@@ -107,51 +133,6 @@ function GenericFeatureTable({ module, term, onUnauthorized }: GenericProps) {
       setDownloadError(errorMessage(err));
     }
   };
-
-  useEffect(() => {
-    let cancelled = false;
-    const force = forceFor(refreshToken);
-    const snapshot = readApiCache<FeaturePayload>(module, term);
-    setLoading(!snapshot);
-    setError('');
-    setWarning('');
-    setPending(false);
-    setPendingMessage('');
-    // 有缓存快照才覆盖当前内容；普通“刷新失败”不能先把已显示的数据清掉（review R06）
-    if (snapshot) {
-      setRows((snapshot.items ?? []) as Record<string, unknown>[]);
-      setNote(snapshot.note ?? '');
-    }
-    api
-      .feature(module, term, { refresh: force })
-      .then((payload) => {
-        if (cancelled) return;
-        const items = (payload as FeaturePayload | null)?.items;
-        setRows(Array.isArray(items) ? (items as Record<string, unknown>[]) : []);
-        setNote((payload as FeaturePayload | null)?.note ?? '');
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        if (isUnauthorized(err)) {
-          onUnauthorized();
-          return;
-        }
-        if (isUnimplemented(err)) {
-          setPending(true);
-          setPendingMessage(errorMessage(err));
-          return;
-        }
-        // 已有可显示数据时保留内容，只提示刷新失败（review R06）
-        if (snapshot || rows.length) setWarning(`刷新失败（${errorMessage(err)}），正在显示上一次加载的数据。`);
-        else setError(errorMessage(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [module, term, refreshToken, onUnauthorized, forceFor]);
 
   useEffect(() => {
     if (module !== 'tasks') return;
@@ -209,7 +190,7 @@ function GenericFeatureTable({ module, term, onUnauthorized }: GenericProps) {
           <>
             <PendingState
               title="该模块解析开发中"
-              message={pendingMessage || `${config.title}的解析功能还在开发中。`}
+              message={pending || `${config.title}的解析功能还在开发中。`}
               hint="页面骨架与样式已就绪，接口接通后即可直接展示真实数据。"
             />
             <div className="table-skeleton" aria-hidden="true">
@@ -217,7 +198,7 @@ function GenericFeatureTable({ module, term, onUnauthorized }: GenericProps) {
                 <thead>
                   <tr>
                     {config.columns.map((column) => (
-                      <th key={column.key} scope="col">
+                      <th key={column.key} scope="col" className={column.align === 'num' ? 'is-num' : undefined}>
                         {column.label}
                       </th>
                     ))}
@@ -256,9 +237,9 @@ function GenericFeatureTable({ module, term, onUnauthorized }: GenericProps) {
               </thead>
               <tbody>
                 {rows.map((row, index) => (
-                  <tr key={index}>
+                  <tr key={rowKey(row, index)}>
                     {config.columns.map((column) => (
-                      <td key={column.key}>{String(row[column.key] ?? '—') || '—'}</td>
+                      <td key={column.key} className={column.align === 'num' ? 'is-num' : undefined}>{cellText(row[column.key])}</td>
                     ))}
                   </tr>
                 ))}
@@ -315,16 +296,60 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
   const [progressTab, setProgressTab] = useState<'entry' | 'view'>('entry');
   const [gradeTab, setGradeTab] = useState<'export' | 'entry'>('export');
   const [progressDirty, setProgressDirty] = useState(false);
+  const [gradeDirty, setGradeDirty] = useState(false);
+  const confirm = useConfirm();
 
-  const switchProgressTab = (next: 'entry' | 'view') => {
+  const switchProgressTab = async (next: 'entry' | 'view') => {
     if (next === progressTab) return;
-    if (next === 'view' && progressDirty && !window.confirm('录入的教学进度尚未提交，切换后将丢失，确定继续？')) return;
+    if (next === 'view' && progressDirty) {
+      const ok = await confirm({
+        title: '查看教学进度',
+        message: '录入的教学进度尚未提交，切换后这些内容会丢失。',
+        confirmText: '仍然切换',
+        tone: 'danger',
+      });
+      if (!ok) return;
+    }
     if (next === 'view') {
       setProgressDirty(false);
       onDirtyChange?.(false);
     }
     setProgressTab(next);
   };
+
+  const switchGradeTab = async (next: 'export' | 'entry') => {
+    if (next === gradeTab) return;
+    if (next === 'export' && gradeDirty) {
+      const ok = await confirm({
+        title: '成绩导出',
+        message: '成绩录入有未保存的修改，切换后这些修改会丢失。',
+        confirmText: '仍然切换',
+        tone: 'danger',
+      });
+      if (!ok) return;
+    }
+    if (next === 'export') {
+      setGradeDirty(false);
+      onDirtyChange?.(false);
+    }
+    setGradeTab(next);
+  };
+
+  const moduleFallback = (
+    <div className="panel-card">
+      <LoadingState message="正在加载模块…" />
+    </div>
+  );
+
+  if (module === 'internship') {
+    return (
+      <div className="subpage">
+        <Suspense fallback={moduleFallback}>
+          <InternshipLogs term={term} onUnauthorized={onUnauthorized} />
+        </Suspense>
+      </div>
+    );
+  }
 
   if (module === 'progress') {
     return (
@@ -334,7 +359,7 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
             type="button"
             className={'subtab' + (progressTab === 'entry' ? ' is-active' : '')}
             aria-pressed={progressTab === 'entry'}
-            onClick={() => switchProgressTab('entry')}
+            onClick={() => { void switchProgressTab('entry'); }}
           >
             录入教学进度
           </button>
@@ -342,16 +367,18 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
             type="button"
             className={'subtab' + (progressTab === 'view' ? ' is-active' : '')}
             aria-pressed={progressTab === 'view'}
-            onClick={() => switchProgressTab('view')}
+            onClick={() => { void switchProgressTab('view'); }}
           >
             查看教学进度
           </button>
         </div>
-        {progressTab === 'entry' ? (
-          <ProgressEntry term={term} onUnauthorized={onUnauthorized} onDirtyChange={(dirty) => { setProgressDirty(dirty); onDirtyChange?.(dirty); }} />
-        ) : (
-          <ProgressView term={term} onUnauthorized={onUnauthorized} />
-        )}
+        <Suspense fallback={moduleFallback}>
+          {progressTab === 'entry' ? (
+            <ProgressEntry term={term} onUnauthorized={onUnauthorized} onDirtyChange={(dirty) => { setProgressDirty(dirty); onDirtyChange?.(dirty); }} />
+          ) : (
+            <ProgressView term={term} onUnauthorized={onUnauthorized} />
+          )}
+        </Suspense>
       </div>
     );
   }
@@ -364,7 +391,7 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
             type="button"
             className={'subtab' + (gradeTab === 'export' ? ' is-active' : '')}
             aria-pressed={gradeTab === 'export'}
-            onClick={() => setGradeTab('export')}
+            onClick={() => { void switchGradeTab('export'); }}
           >
             成绩导出
           </button>
@@ -372,22 +399,22 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
             type="button"
             className={'subtab' + (gradeTab === 'entry' ? ' is-active' : '')}
             aria-pressed={gradeTab === 'entry'}
-            onClick={() => setGradeTab('entry')}
+            onClick={() => { void switchGradeTab('entry'); }}
           >
             成绩录入
           </button>
         </div>
-        {gradeTab === 'export' ? (
-          <CourseGrades term={term} onUnauthorized={onUnauthorized} />
-        ) : (
-          <div className="panel-card">
-            <PendingState
-              title="成绩录入开发中"
-              message="该功能正在开发中，敬请期待。"
-              hint="后续将支持按课程/行政班级录入成绩。"
+        <Suspense fallback={moduleFallback}>
+          {gradeTab === 'export' ? (
+            <CourseGrades term={term} onUnauthorized={onUnauthorized} />
+          ) : (
+            <GradeEntry
+              term={term}
+              onUnauthorized={onUnauthorized}
+              onDirtyChange={(dirty) => { setGradeDirty(dirty); onDirtyChange?.(dirty); }}
             />
-          </div>
-        )}
+          )}
+        </Suspense>
       </div>
     );
   }

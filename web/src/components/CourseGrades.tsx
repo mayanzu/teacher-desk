@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, readApiCache, errorMessage, isUnauthorized } from '../api';
 import { downloadFile, type DownloadPhase } from '../lib/download';
+import { useCachedResource } from '../lib/useCachedResource';
 import { useRefreshRequest, useRefreshConsumer } from '../lib/useRefreshRequest';
 import { ExportButton } from './ExportButton';
 import { EmptyState, ErrorState, LoadingState } from './StateViews';
@@ -22,54 +23,28 @@ interface CourseGroup {
 }
 
 export function CourseGrades({ term, onUnauthorized }: CourseGradesProps) {
-  const cached = readApiCache<CourseGradeClassesData>('course-grades/classes', term);
-  const [classes, setClasses] = useState<CourseGradeClass[]>(cached?.items ?? []);
-  const [loading, setLoading] = useState(!cached);
-  const [error, setError] = useState('');
-  const [warning, setWarning] = useState('');
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const [report, setReport] = useState<CourseGradesData | null>(null);
-  const [reportLoading, setReportLoading] = useState(false);
-  const [reportError, setReportError] = useState('');
-  const [reportWarning, setReportWarning] = useState('');
   const { token: refreshToken, requestRefresh } = useRefreshRequest(`grades:${term}`);
   const { forceFor } = useRefreshConsumer();
   const { forceFor: forceForReport } = useRefreshConsumer();
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState('');
 
+  const classesResource = useCachedResource<CourseGradeClassesData>({
+    key: `course-grades/classes:${term}:${refreshToken}`,
+    readCache: () => readApiCache<CourseGradeClassesData>('course-grades/classes', term),
+    load: (refresh) => api.courseGradeClasses(term, { refresh }),
+    force: () => forceFor(refreshToken),
+    onUnauthorized,
+  });
+  const classes = useMemo(() => classesResource.data?.items ?? [], [classesResource.data]);
+  const loading = classesResource.loading;
+  const error = classesResource.error;
+  const warning = classesResource.warning;
+
+  // 换学期或主动刷新后收起已展开的明细，避免展示上一份数据的残留。
   useEffect(() => {
-    let cancelled = false;
-    const force = forceFor(refreshToken);
-    const snapshot = readApiCache<CourseGradeClassesData>('course-grades/classes', term);
-    setLoading(!snapshot);
-    setError('');
-    setWarning('');
-    // 有缓存快照才覆盖；刷新失败时保留已显示的列表（review R06）
-    if (snapshot) setClasses(snapshot.items ?? []);
     setExpanded(null);
-    setReport(null);
-    api
-      .courseGradeClasses(term, { refresh: force })
-      .then((data) => {
-        if (cancelled) return;
-        setClasses(data.items ?? []);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        if (isUnauthorized(err)) {
-          onUnauthorized();
-          return;
-        }
-        if (snapshot || classes.length) setWarning(`刷新失败（${errorMessage(err)}），正在显示上一次加载的数据。`);
-        else setError(errorMessage(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [term, refreshToken, onUnauthorized, forceFor]);
+  }, [term, refreshToken]);
 
   // 按课程名前的课程代码分组（同一门课的多个行政班级归到一组）
   const groups = useMemo<CourseGroup[]>(() => {
@@ -99,55 +74,29 @@ export function CourseGrades({ term, onUnauthorized }: CourseGradesProps) {
     : null;
 
   // 展开时按需拉取原始成绩（固定「原始成绩 + 单栏」）
-  useEffect(() => {
-    if (!expandedItem) {
-      setReport(null);
-      setReportWarning('');
-      return;
-    }
-    let cancelled = false;
-    const force = forceForReport(refreshToken);
-    const snapshot = readApiCache<CourseGradesData>('course-grades', term, {
-      kcdm: expandedItem.kcdm, bjdm: expandedItem.bjdm, bjmc: expandedItem.className,
-      flag: '1', dyfs: 'dl', qmzhC: 'zhC',
-    });
-    setReportLoading(!snapshot);
-    setReportError('');
-    setReportWarning('');
-    setReport(snapshot ?? null);
-    api
-      .courseGrades(
-        term,
-        {
-          kcdm: expandedItem.kcdm,
-          bjdm: expandedItem.bjdm,
-          bjmc: expandedItem.className,
-          flag: '1',
-          dyfs: 'dl',
-          qmzhC: 'zhC',
-        },
-        { refresh: force },
-      )
-      .then((data) => {
-        if (!cancelled) setReport(data);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        if (isUnauthorized(err)) {
-          onUnauthorized();
-          return;
-        }
-        // 已有明细时保留内容，只提示刷新失败（review R06）
-        if (snapshot) setReportWarning(`刷新失败（${errorMessage(err)}），正在显示上一次加载的成绩明细。`);
-        else setReportError(errorMessage(err));
-      })
-      .finally(() => {
-        if (!cancelled) setReportLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [term, expandedItem, refreshToken, onUnauthorized, forceForReport]);
+  const reportParams = expandedItem
+    ? {
+        kcdm: expandedItem.kcdm,
+        bjdm: expandedItem.bjdm,
+        bjmc: expandedItem.className,
+        flag: '1',
+        dyfs: 'dl',
+        qmzhC: 'zhC',
+      }
+    : null;
+  const reportResource = useCachedResource<CourseGradesData>({
+    key: reportParams ? `course-grades:${term}:${reportParams.kcdm}:${reportParams.bjdm}:${refreshToken}` : 'course-grades:none',
+    readCache: () => (reportParams ? readApiCache<CourseGradesData>('course-grades', term, reportParams) : undefined),
+    load: (refresh) => api.courseGrades(term, reportParams ?? {}, { refresh }),
+    force: () => forceForReport(refreshToken),
+    enabled: Boolean(reportParams),
+    onUnauthorized,
+    staleHint: '正在显示上一次加载的成绩明细。',
+  });
+  const report = reportResource.data;
+  const reportLoading = reportResource.loading;
+  const reportError = reportResource.error;
+  const reportWarning = reportResource.warning;
 
   const pdfUrl = (item: CourseGradeClass) =>
     api.courseGradesPdfUrl(term, {

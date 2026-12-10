@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, clearApiCache, preloadTerm, errorMessage, isUnauthorized } from './api';
-import { AppHeader } from './components/AppHeader';
+import { AppHeader, PAGES } from './components/AppHeader';
+import { useConfirm } from './components/ConfirmDialog';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { GitHubIcon } from './components/Icons';
 import { LoginPage } from './components/LoginPage';
 import { ModulePage } from './components/ModulePage';
@@ -8,6 +10,8 @@ import { EmptyState, ErrorState, LoadingState } from './components/StateViews';
 import { WeekSchedule } from './components/WeekSchedule';
 import { fallbackTerms } from './lib/schedule';
 import type { ModuleKey, PageKey, SessionData, Term } from './types';
+
+const PAGE_LABELS = Object.fromEntries(PAGES.map((item) => [item.key, item.label])) as Record<PageKey, string>;
 
 export default function App() {
   const [booting, setBooting] = useState(true);
@@ -22,7 +26,8 @@ export default function App() {
   const [page, setPage] = useState<PageKey>('schedule');
   const [loggingOut, setLoggingOut] = useState(false);
   const [termsLoading, setTermsLoading] = useState(false);
-  const [progressDirty, setProgressDirty] = useState(false);
+  const [pageDirty, setPageDirty] = useState(false);
+  const confirm = useConfirm();
 
   const resetSessionState = useCallback(() => {
     clearApiCache();
@@ -31,7 +36,7 @@ export default function App() {
     setTerm('');
     setTermsError('');
     setTermsFallback(false);
-    setProgressDirty(false);
+    setPageDirty(false);
     setPage('schedule');
   }, []);
 
@@ -151,6 +156,15 @@ export default function App() {
   }, [resetSessionState]);
 
   const handleLogout = useCallback(async () => {
+    if (pageDirty) {
+      const ok = await confirm({
+        title: '退出登录',
+        message: '当前页面有未提交的修改，退出登录后这些修改会丢失。',
+        confirmText: '仍然退出',
+        tone: 'danger',
+      });
+      if (!ok) return;
+    }
     setLoggingOut(true);
     try {
       await api.logout();
@@ -159,26 +173,43 @@ export default function App() {
     }
     resetSessionState();
     setLoggingOut(false);
-  }, [resetSessionState]);
+  }, [pageDirty, resetSessionState, confirm]);
 
   const handleTermChange = useCallback(
-    (next: string) => {
-      if (next === term) return;
-      if (progressDirty && !window.confirm('教学进度有未提交的修改，切换学期后将丢失，确定继续？')) return;
-      setProgressDirty(false);
+    async (next: string) => {
+      if (next === term) return true;
+      if (pageDirty) {
+        const ok = await confirm({
+          title: '切换学期',
+          message: '当前页面有未提交的修改，切换学期后这些修改会丢失。',
+          confirmText: '仍然切换',
+          tone: 'danger',
+        });
+        if (!ok) return false;
+      }
+      setPageDirty(false);
       setTerm(next);
+      return true;
     },
-    [progressDirty, term],
+    [pageDirty, term, confirm],
   );
 
   const handlePageChange = useCallback(
-    (next: PageKey) => {
+    async (next: PageKey) => {
       if (next === page) return;
-      if (progressDirty && !window.confirm('教学进度有未提交的修改，切换页面后将丢失，确定继续？')) return;
-      setProgressDirty(false);
+      if (pageDirty) {
+        const ok = await confirm({
+          title: '切换页面',
+          message: '当前页面有未提交的修改，切换页面后这些修改会丢失。',
+          confirmText: '仍然切换',
+          tone: 'danger',
+        });
+        if (!ok) return;
+      }
+      setPageDirty(false);
       setPage(next);
     },
-    [progressDirty, page],
+    [pageDirty, page, confirm],
   );
 
   if (booting) {
@@ -254,9 +285,15 @@ export default function App() {
           </section>
         )}
 
-        {!termsError && term && page === 'schedule' && <WeekSchedule key={`schedule:${session.username}`} userId={session.username} term={term} onUnauthorized={handleUnauthorized} />}
+        {!termsError && term && page === 'schedule' && (
+          <ErrorBoundary scope="周课表" resetKey={`schedule:${session.username}:${term}`}>
+            <WeekSchedule key={`schedule:${session.username}`} userId={session.username} term={term} onUnauthorized={handleUnauthorized} />
+          </ErrorBoundary>
+        )}
         {!termsError && term && page !== 'schedule' && (
-          <ModulePage key={`${page}:${term}`} module={page as ModuleKey} term={term} onUnauthorized={handleUnauthorized} onDirtyChange={setProgressDirty} />
+          <ErrorBoundary scope={PAGE_LABELS[page]} resetKey={`${page}:${term}`}>
+            <ModulePage key={`${page}:${term}`} module={page as ModuleKey} term={term} onUnauthorized={handleUnauthorized} onDirtyChange={setPageDirty} />
+          </ErrorBoundary>
         )}
       </main>
 

@@ -1,0 +1,286 @@
+/* ==========================================================================
+   视觉打磨层 · 让美漫感「看得见」
+   叠加在 comic.css / app.css / entry.css / internship.css 之上：
+   不改配色、不改版式，只把既有的漫画语言（粗描边、硬阴影、网点、贴纸）
+   用在更多地方，并补上层次、反馈与入场动效。
+   单独成文件，方便整层回滚。
+   ========================================================================== */
+
+/* ---------- 1. 顶栏：黑条加网点，导航项做贴纸标签 ---------- */
+.product-nav::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, rgba(255, 253, 246, .13) 1px, transparent 1.4px);
+  background-size: 10px 10px;
+  pointer-events: none;
+}
+.product-nav-inner { position: relative; z-index: 1; }
+
+.product-link {
+  position: relative;
+  transition: transform .16s ease, background .16s ease, color .16s ease, box-shadow .16s ease;
+}
+.product-link:hover {
+  color: var(--ink);
+  background: var(--yellow);
+  border-color: var(--yellow);
+  transform: translate(-1px, -2px) rotate(-1.2deg);
+  box-shadow: 3px 3px 0 var(--red);
+}
+.product-link.active {
+  color: var(--ink);
+  background: var(--yellow);
+  border-color: var(--ink);
+  transform: translateY(-2px);
+  box-shadow: 3px 4px 0 var(--red);
+}
+.product-link:focus-visible { transform: translateY(-2px); }
+
+.product-meta .icon-button:hover {
+  color: var(--paper-2);
+  background: var(--red);
+  border-color: var(--red);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--yellow);
+}
+
+/* ---------- 2. 数据表格：墨底表头 + 紧凑行高 + hover 红条 ---------- */
+.data-table thead th {
+  color: var(--paper-2);
+  background: var(--ink);
+  border-bottom: 3px solid var(--ink);
+  border-right: 1px solid rgba(255, 253, 246, .16);
+  font-weight: 900;
+  letter-spacing: .04em;
+}
+.data-table thead th:last-child { border-right: 0; }
+.data-table thead th:first-child { box-shadow: inset 6px 0 0 var(--red); }
+.data-table thead th.is-num { box-shadow: inset -6px 0 0 var(--red); }
+
+.data-table tbody td {
+  padding: 11px 15px;
+  line-height: 1.6;
+}
+.data-table tbody tr:hover > td,
+.data-table tbody tr:focus-within > td { background: var(--yellow-soft); }
+.data-table tbody tr:hover > td:first-child,
+.data-table tbody tr:focus-within > td:first-child { box-shadow: inset 5px 0 0 var(--red); }
+.data-table tbody tr.is-selected > td:first-child { box-shadow: inset 5px 0 0 var(--red); }
+
+/* ---------- 3. 课表：今天列压红条，上课中的课卡呼吸 ---------- */
+/* 今天列：只在表头做强提示（红底 + 黄底条），列内格子只留极淡的暖色底，
+   避免整列变成一摞黄色方块。 */
+.cell-day.is-today {
+  background: var(--action);
+  box-shadow: 3px 3px 0 var(--ink), inset 0 -5px 0 var(--yellow);
+}
+.gc.is-today-col {
+  background: rgba(255, 216, 79, .16);
+  border-color: rgba(21, 21, 27, .34);
+}
+.lesson.is-live { animation: liveGlow 1.9s ease-in-out infinite; }
+@keyframes liveGlow {
+  0%, 100% { filter: saturate(1) contrast(1); }
+  50% { filter: saturate(1.16) contrast(1.06) brightness(1.03); }
+}
+
+/* ---------- 4. 状态块：网点纸面 + 歪斜图标 ---------- */
+.state-box {
+  background-image: radial-gradient(rgba(21, 21, 27, .07) 1.6px, transparent 1.8px);
+  background-size: 15px 15px;
+}
+.state-icon { transform: rotate(-5deg); }
+.state-box.is-error .state-icon { transform: rotate(5deg); }
+.state-box.is-pending .state-icon { transform: rotate(-3deg); }
+.state-box.is-empty .state-icon { transform: rotate(4deg); }
+
+/* ---------- 5. 实习周志：统计卡贴纸化 ---------- */
+.internship-stat {
+  position: relative;
+  padding: 11px 13px;
+  border: 3px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: 4px 4px 0 var(--ink);
+  transform: rotate(-.5deg);
+  transition: transform .18s ease, box-shadow .18s ease;
+}
+.internship-stat:nth-child(1) { background: var(--yellow-soft); transform: rotate(-.7deg); }
+.internship-stat:nth-child(2) { background: var(--blue-soft); transform: rotate(.55deg); }
+.internship-stat:nth-child(3) { background: var(--green-soft); transform: rotate(-.45deg); }
+.internship-stat:nth-child(4) { background: var(--purple-soft); transform: rotate(.5deg); }
+.internship-stat:nth-child(5) { background: #f5a6a1; transform: rotate(-.55deg); }
+.internship-stat:hover {
+  transform: rotate(0deg) translate(-2px, -3px);
+  box-shadow: 6px 7px 0 var(--ink);
+}
+.internship-stat b { font-size: 26px; }
+.internship-stat span { color: #514a53; }
+.internship-stat.is-alert {
+  background: var(--warn-bg);
+  box-shadow: 4px 4px 0 var(--red);
+}
+
+/* ---------- 6. 实习周志：筛选 chip ---------- */
+.internship-tab {
+  border: 2px solid var(--ink);
+  background: var(--paper-2);
+  box-shadow: 2px 2px 0 var(--line-soft);
+  transition: transform .16s ease, box-shadow .16s ease, background .16s ease, color .16s ease;
+}
+.internship-tab:hover {
+  color: var(--ink);
+  background: var(--yellow-soft);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--ink);
+}
+.internship-tab.is-active {
+  color: var(--ink);
+  background: var(--yellow);
+  border-color: var(--ink);
+  box-shadow: 3px 3px 0 var(--red);
+  transform: translateY(-1px);
+}
+.internship-tab span { color: inherit; opacity: .8; }
+
+/* ---------- 7. 实习周志：类型 / 评阅徽章实心化 ---------- */
+.internship-type {
+  padding: 3px 10px;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.internship-type.is-weekly { color: var(--paper-2); background: var(--blue-strong); }
+.internship-type.is-monthly { color: var(--ink); background: var(--yellow); }
+.internship-type.is-daily { color: var(--paper-2); background: var(--ok); }
+
+.internship-review {
+  padding: 3px 9px;
+  border: 2px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.internship-review.is-done { color: var(--paper-2); background: var(--ok); }
+.internship-review.is-pending { color: var(--ink); background: var(--warn-bg); }
+
+.internship-suggestion {
+  padding: 2px 8px;
+  border: 2px solid var(--ink);
+  border-radius: 7px;
+  box-shadow: 2px 2px 0 var(--ink);
+  transition: transform .16s ease, box-shadow .16s ease, background .16s ease;
+}
+.internship-suggestion:hover {
+  background: var(--yellow);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--ink);
+}
+
+/* ---------- 8. 实习周志：「查看正文」从下划线改成小按钮 ---------- */
+.internship-detail-btn {
+  padding: 4px 11px;
+  color: var(--ink);
+  background: var(--paper-2);
+  border: 2px solid var(--ink);
+  border-radius: 9px;
+  box-shadow: 2px 2px 0 var(--ink);
+  font: 900 12px var(--font);
+  transition: transform .16s ease, box-shadow .16s ease, background .16s ease;
+}
+.internship-detail-btn:hover {
+  background: var(--yellow);
+  transform: translate(-1px, -2px);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+.internship-detail-btn:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--ink); }
+
+/* ---------- 9. 搜索框：聚焦时红描边 + 收紧阴影 ---------- */
+.internship-search input,
+.internship-toolbar input {
+  min-height: 40px;
+  transition: box-shadow .16s ease, border-color .16s ease, background .16s ease;
+}
+.internship-search input:focus,
+.internship-toolbar input:focus {
+  background: #fff;
+  border-color: var(--red);
+  box-shadow: 3px 3px 0 var(--red);
+}
+
+/* ---------- 11. 成绩导出页：课程组卡片彩色条 ---------- */
+.cg-class { position: relative; padding-left: 14px; overflow: hidden; }
+.cg-class::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  background: var(--blue-strong);
+}
+.cg-class:nth-child(2n)::before { background: var(--red-strong); }
+.cg-class:nth-child(3n)::before { background: var(--ok); }
+.cg-class.is-open { box-shadow: 4px 4px 0 var(--ink); }
+.cg-class-info strong { font-size: var(--text-body); letter-spacing: -.01em; }
+
+/* ---------- 12. 页脚：深色漫画条 ---------- */
+.footer {
+  position: relative;
+  z-index: 0;
+  margin-top: 0;
+  padding-top: 34px;
+  color: rgba(255, 253, 246, .86);
+  border-top: 0;
+}
+.footer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  z-index: -1;
+  width: 100vw;
+  transform: translateX(-50%);
+  background:
+    radial-gradient(circle, rgba(255, 253, 246, .12) 1px, transparent 1.4px) 0 0 / 11px 11px,
+    var(--ink);
+}
+.footer b { color: var(--ink); background: var(--yellow); border-radius: 3px; padding: 1px 6px; }
+.footer-link {
+  color: var(--ink);
+  background: var(--yellow);
+  border-color: var(--paper-2);
+  box-shadow: 3px 3px 0 var(--paper-2);
+}
+.footer-link:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--paper-2); background: var(--paper-2); }
+
+/* ---------- 13. 入场动效：面板弹入 + 贴纸依次落下 ---------- */
+@keyframes panelPop {
+  from { opacity: 0; transform: translateY(16px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes stickerPop {
+  from { opacity: 0; transform: rotate(var(--tilt, 0deg)) translateY(-12px) scale(.82); }
+  to { opacity: 1; transform: rotate(var(--tilt, 0deg)) translateY(0) scale(1); }
+}
+.section-heading { animation: panelPop .4s cubic-bezier(.2, .85, .3, 1.15) backwards; }
+.panel-card { animation: panelPop .42s cubic-bezier(.2, .85, .3, 1.15) backwards; }
+.hero-copy { animation: panelPop .45s cubic-bezier(.2, .85, .3, 1.15) backwards; }
+.stage { animation: panelPop .5s cubic-bezier(.2, .85, .3, 1.15) backwards; }
+.internship-stats { animation: panelPop .42s cubic-bezier(.2, .85, .3, 1.15) backwards; }
+.internship-toolbar { animation: panelPop .46s cubic-bezier(.2, .85, .3, 1.15) backwards; }
+
+.internship-stat { animation: stickerPop .42s cubic-bezier(.2, .9, .3, 1.35) backwards; }
+.internship-stat:nth-child(1) { animation-delay: .04s; }
+.internship-stat:nth-child(2) { animation-delay: .1s; }
+.internship-stat:nth-child(3) { animation-delay: .16s; }
+.internship-stat:nth-child(4) { animation-delay: .22s; }
+.internship-stat:nth-child(5) { animation-delay: .28s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .section-heading,
+  .panel-card,
+  .hero-copy,
+  .stage,
+  .internship-stats,
+  .internship-toolbar,
+  .internship-stat { animation: none; }
+  .lesson.is-live { animation: none; }
+}

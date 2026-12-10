@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { api, readApiCache, errorMessage, isUnauthorized, ApiError } from '../api';
+import { useConfirm } from './ConfirmDialog';
 import { EmptyState, ErrorState, LoadingState } from './StateViews';
 import type {
   GradeEntryClassesData,
@@ -364,6 +365,7 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
   const [bulkMode, setBulkMode] = useState<BulkMode>('match');
   const dirtyChangeRef = useRef(onDirtyChange);
   const bulkRef = useRef<HTMLElement | null>(null);
+  const confirm = useConfirm();
 
   useEffect(() => {
     dirtyChangeRef.current = onDirtyChange;
@@ -530,12 +532,20 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
     updateRow(studentId, { [key]: value } as Partial<GradeEntryStudent>);
   }
 
-  function updateRemark(studentId: string, value: string): boolean {
+  async function updateRemark(studentId: string, value: string): Promise<boolean> {
     if (saving) return false;
     const code = value.split(',')[0];
     const row = rows.find((item) => item.studentId === studentId);
     const hasScore = row ? SCORE_KEYS.some((key) => String(row[key] || '').trim()) : false;
-    if (code && hasScore && !window.confirm('选择缺考、舞弊或缓考会清空这名学生已录的成绩，确定继续吗？')) return false;
+    if (code && hasScore) {
+      const ok = await confirm({
+        title: '设置备注',
+        message: `选择缺考、舞弊或缓考会清空「${row?.name ?? '该学生'}」已录入的成绩。`,
+        confirmText: '清空并设置',
+        tone: 'danger',
+      });
+      if (!ok) return false;
+    }
     const patch: Partial<GradeEntryStudent> = { bz: value };
     if (code === '01' || code === '02') {
       for (const key of SCORE_KEYS) patch[key] = '';
@@ -604,7 +614,7 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
     }
   }
 
-  function applyBulkPaste() {
+  async function applyBulkPaste() {
     if (!grid || !bulkPreview || !bulkTargetMeta || saving) return;
     const matches = bulkPreview.matches;
     if (!matches.length) return;
@@ -628,7 +638,13 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
       if (bulkPreview.overwrite > 0) {
         parts.push(`有 ${bulkPreview.overwrite} 名学生的${bulkTargetMeta.label}已有成绩，会被覆盖`);
       }
-      if (!window.confirm(`${parts.join('；')}。确定填入吗？`)) return;
+      const ok = await confirm({
+        title: '批量填入成绩',
+        message: `${parts.join('；')}。`,
+        confirmText: '填入',
+        tone: bulkPreview.overwrite > 0 ? 'danger' : 'default',
+      });
+      if (!ok) return;
     }
 
     setRows((current) => current.map((row) => {
@@ -652,8 +668,16 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
     setBulkText('');
   }
 
-  function leaveGrid() {
-    if (dirty && !window.confirm('有未保存的成绩修改，确定返回列表？')) return;
+  async function leaveGrid() {
+    if (dirty) {
+      const ok = await confirm({
+        title: '返回课程列表',
+        message: '有未保存的成绩修改，返回列表后这些修改会丢失。',
+        confirmText: '仍然返回',
+        tone: 'danger',
+      });
+      if (!ok) return;
+    }
     if (listStale) {
       setListStale(false);
       setListEpoch((value) => value + 1);
@@ -675,9 +699,16 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
       return;
     }
     const tip = mode === 'submit'
-      ? `提交后 ${rows.length} 名学生的成绩将进入教务正式成绩，之后可能无法自行修改。确定提交吗？`
-      : '暂存只保存为教务草稿，不会提交给学生。确定暂存吗？';
-    if (!window.confirm(tip)) return;
+      ? `提交后 ${rows.length} 名学生的成绩将进入教务正式成绩，之后可能无法自行修改。`
+      : '暂存只保存为教务草稿，不会提交给学生。';
+    const ok = await confirm({
+      title: mode === 'submit' ? '提交成绩' : '暂存成绩',
+      message: tip,
+      confirmText: mode === 'submit' ? '提交' : '暂存',
+      tone: mode === 'submit' ? 'danger' : 'default',
+    });
+    // 确认框打开期间列表/表格可能已经切换或开始保存，别把旧数据提交上去。
+    if (!ok || !grid || saving) return;
     setSaving(mode);
     setError('');
     setNotice('');
@@ -739,7 +770,7 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
     return (
       <div className="panel-card ge-panel">
         <div className="ge-head">
-          <button className="kbtn ghost" type="button" disabled={Boolean(saving)} onClick={leaveGrid}>← 返回列表</button>
+          <button className="kbtn ghost" type="button" disabled={Boolean(saving)} onClick={() => { void leaveGrid(); }}>← 返回列表</button>
           <div className="ge-title">
             <h3>{selected.courseName}</h3>
             <p>
@@ -892,7 +923,7 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
                     className="kbtn primary"
                     type="button"
                     disabled={Boolean(saving) || !bulkPreview?.matches.length}
-                    onClick={applyBulkPaste}
+                    onClick={() => { void applyBulkPaste(); }}
                   >
                     {bulkPreview?.matches.length ? `填入 ${bulkPreview.matches.length} 人` : '填入表格'}
                   </button>
@@ -1017,8 +1048,12 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
                             value={row.bz}
                             disabled={Boolean(saving)}
                             onChange={(event) => {
-                              const next = event.target.value;
-                              if (!updateRemark(row.studentId, next)) event.target.value = row.bz;
+                              const select = event.currentTarget;
+                              const next = select.value;
+                              void updateRemark(row.studentId, next).then((ok) => {
+                                // 用户取消时 state 没变，React 不会重绘这个下拉，手动选回原值。
+                                if (!ok) select.value = row.bz;
+                              });
                             }}
                           >
                             {REMARKS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
@@ -1048,10 +1083,10 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
                 {missing > 0 && <b className="ge-missing"> · {missing} 人未完成</b>}
               </span>
               <div className="ge-save-actions">
-                <button className="kbtn ghost" type="button" disabled={Boolean(saving) || !dirty} title={dirty ? undefined : '没有修改需要暂存'} onClick={() => submit('save')}>
+                <button className="kbtn ghost" type="button" disabled={Boolean(saving) || !dirty} title={dirty ? undefined : '没有修改需要暂存'} onClick={() => { void submit('save'); }}>
                   {saving === 'save' ? '正在暂存…' : '暂存'}
                 </button>
-                <button className="kbtn primary" type="button" disabled={Boolean(saving) || Boolean(missing) || Boolean(invalid)} onClick={() => submit('submit')}>
+                <button className="kbtn primary" type="button" disabled={Boolean(saving) || Boolean(missing) || Boolean(invalid)} onClick={() => { void submit('submit'); }}>
                   {saving === 'submit' ? '正在提交…' : '提交成绩'}
                 </button>
               </div>

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { api, readApiCache, errorMessage, isUnauthorized, isUnimplemented } from '../api';
 import { downloadFile, type DownloadPhase } from '../lib/download';
 import { useRefreshRequest, useRefreshConsumer } from '../lib/useRefreshRequest';
+import { useConfirm } from './ConfirmDialog';
 import { ExportButton } from './ExportButton';
 import { Award, ClipboardList, TrendingUp } from './Icons';
 import { EmptyState, ErrorState, LoadingState, PendingState } from './StateViews';
@@ -318,10 +319,19 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
   const [gradeTab, setGradeTab] = useState<'export' | 'entry'>('export');
   const [progressDirty, setProgressDirty] = useState(false);
   const [gradeDirty, setGradeDirty] = useState(false);
+  const confirm = useConfirm();
 
-  const switchProgressTab = (next: 'entry' | 'view') => {
+  const switchProgressTab = async (next: 'entry' | 'view') => {
     if (next === progressTab) return;
-    if (next === 'view' && progressDirty && !window.confirm('录入的教学进度尚未提交，切换后将丢失，确定继续？')) return;
+    if (next === 'view' && progressDirty) {
+      const ok = await confirm({
+        title: '查看教学进度',
+        message: '录入的教学进度尚未提交，切换后这些内容会丢失。',
+        confirmText: '仍然切换',
+        tone: 'danger',
+      });
+      if (!ok) return;
+    }
     if (next === 'view') {
       setProgressDirty(false);
       onDirtyChange?.(false);
@@ -329,9 +339,17 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
     setProgressTab(next);
   };
 
-  const switchGradeTab = (next: 'export' | 'entry') => {
+  const switchGradeTab = async (next: 'export' | 'entry') => {
     if (next === gradeTab) return;
-    if (next === 'export' && gradeDirty && !window.confirm('成绩录入有未保存的修改，切换后将丢失，确定继续？')) return;
+    if (next === 'export' && gradeDirty) {
+      const ok = await confirm({
+        title: '成绩导出',
+        message: '成绩录入有未保存的修改，切换后这些修改会丢失。',
+        confirmText: '仍然切换',
+        tone: 'danger',
+      });
+      if (!ok) return;
+    }
     if (next === 'export') {
       setGradeDirty(false);
       onDirtyChange?.(false);
@@ -355,7 +373,7 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
             type="button"
             className={'subtab' + (progressTab === 'entry' ? ' is-active' : '')}
             aria-pressed={progressTab === 'entry'}
-            onClick={() => switchProgressTab('entry')}
+            onClick={() => { void switchProgressTab('entry'); }}
           >
             录入教学进度
           </button>
@@ -363,7 +381,7 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
             type="button"
             className={'subtab' + (progressTab === 'view' ? ' is-active' : '')}
             aria-pressed={progressTab === 'view'}
-            onClick={() => switchProgressTab('view')}
+            onClick={() => { void switchProgressTab('view'); }}
           >
             查看教学进度
           </button>
@@ -385,7 +403,7 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
             type="button"
             className={'subtab' + (gradeTab === 'export' ? ' is-active' : '')}
             aria-pressed={gradeTab === 'export'}
-            onClick={() => switchGradeTab('export')}
+            onClick={() => { void switchGradeTab('export'); }}
           >
             成绩导出
           </button>
@@ -393,7 +411,7 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
             type="button"
             className={'subtab' + (gradeTab === 'entry' ? ' is-active' : '')}
             aria-pressed={gradeTab === 'entry'}
-            onClick={() => switchGradeTab('entry')}
+            onClick={() => { void switchGradeTab('entry'); }}
           >
             成绩录入
           </button>

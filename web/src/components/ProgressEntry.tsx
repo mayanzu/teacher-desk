@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { api, readApiCache, errorMessage, isUnauthorized } from '../api';
 import { useRefreshRequest, useRefreshConsumer } from '../lib/useRefreshRequest';
 import type { ProgressClassesData, ProgressClass, ProgressCopyOption, ProgressEntryRow, ProgressTotals } from '../types';
+import { useConfirm } from './ConfirmDialog';
 import { EmptyState, ErrorState, LoadingState } from './StateViews';
 
 import { applyTotals, sumHours, validateHours } from '../lib/progress';
@@ -79,6 +80,7 @@ export function ProgressEntry({ term, onUnauthorized, onDirtyChange }: ProgressE
   const [copyClass, setCopyClass] = useState('');
   const [copyOpen, setCopyOpen] = useState(false);
   const [copyLoading, setCopyLoading] = useState(false);
+  const confirm = useConfirm();
 
   const showNotice = useCallback((message: string, kind: 'info' | 'success' | 'error' = 'info') => {
     setNotice(message);
@@ -146,7 +148,15 @@ export function ProgressEntry({ term, onUnauthorized, onDirtyChange }: ProgressE
   }, [term, handleError, refreshToken, showNotice, onUnauthorized, forceFor]);
 
   const openClass = async (item: ProgressClass) => {
-    if (dirty && !window.confirm('当前教学班有未提交的修改，切换后将会丢失，确定继续？')) return;
+    if (dirty) {
+      const ok = await confirm({
+        title: '切换教学班',
+        message: '当前教学班有未提交的修改，切换后这些修改会丢失。',
+        confirmText: '仍然切换',
+        tone: 'danger',
+      });
+      if (!ok) return;
+    }
     const token = ++requestId.current;
     copyId.current += 1;
     loadedId.current = -1;
@@ -198,7 +208,13 @@ export function ProgressEntry({ term, onUnauthorized, onDirtyChange }: ProgressE
     const invalidHours = validateHours(rows, totals);
     if (invalidHours) { setError(invalidHours); return; }
     const token = requestId.current;
-    if (!window.confirm(`确认提交「${selected.className}」的教学进度表到教务系统？`)) return;
+    const ok = await confirm({
+      title: '提交教学进度',
+      message: `将「${selected.className}」的教学进度表提交到教务系统，提交后可能无法自行修改。`,
+      confirmText: '提交',
+    });
+    // 确认框打开期间教学班可能已被切换，别把确认结果用到另一份数据上。
+    if (!ok || token !== requestId.current) return;
     setSaving(true);
     setError('');
     showNotice('');

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { GraduationCap, LogOut } from './Icons';
 import type { PageKey, Term } from '../types';
 
@@ -13,7 +14,8 @@ interface AppHeaderProps {
   username: string;
   terms: Term[];
   term: string;
-  onTermChange: (value: string) => boolean;
+  /** 切换学期可能要先弹确认框，所以允许返回 Promise；返回 false 表示用户取消。 */
+  onTermChange: (value: string) => boolean | Promise<boolean>;
   page: PageKey;
   onPageChange: (page: PageKey) => void;
   onLogout: () => void;
@@ -21,6 +23,22 @@ interface AppHeaderProps {
 }
 
 export function AppHeader({ username, terms, term, onTermChange, page, onPageChange, onLogout, loggingOut }: AppHeaderProps) {
+  // 确认框打开期间锁住下拉，避免连点触发多次切换。
+  const [switching, setSwitching] = useState(false);
+
+  const handleTermChange = async (select: HTMLSelectElement) => {
+    const next = select.value;
+    if (next === term) return;
+    setSwitching(true);
+    try {
+      const accepted = await onTermChange(next);
+      // React 只在 term 变化时重绘下拉，用户取消时必须手动把 DOM 选回原值。
+      if (!accepted) select.value = term;
+    } finally {
+      setSwitching(false);
+    }
+  };
+
   return (
     <>
       <a className="skip-link" href="#main">
@@ -50,11 +68,8 @@ export function AppHeader({ username, terms, term, onTermChange, page, onPageCha
               <span className="visually-hidden">选择学期</span>
               <select
                 value={term}
-                disabled={terms.length === 0}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  if (!onTermChange(next)) event.target.value = term;
-                }}
+                disabled={terms.length === 0 || switching}
+                onChange={(event) => { void handleTermChange(event.currentTarget); }}
               >
                 {terms.length === 0 && <option value="">暂无学期数据</option>}
                 {terms.map((item) => (

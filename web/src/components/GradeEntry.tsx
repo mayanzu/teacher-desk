@@ -1,11 +1,27 @@
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { api, readApiCache, errorMessage, isUnauthorized, ApiError } from '../api';
 import { useConfirm } from './ConfirmDialog';
-import { EmptyState, ErrorState, LoadingState } from './StateViews';
+import { ErrorState, LoadingState } from './StateViews';
+import { BulkPastePanel } from './gradeEntry/BulkPastePanel';
+import { GradeCourseList } from './gradeEntry/GradeCourseList';
+import { GradeRow } from './gradeEntry/GradeRow';
+import {
+  SCORE_KEYS,
+  bulkTargetsFor,
+  computeTotal,
+  parseBulkPaste,
+  remarkLabel,
+  rowComplete,
+  sameScoreValue,
+  summarizeRows,
+  targetValue,
+  type BulkMode,
+  type BulkTarget,
+  type BulkTargetOption,
+  type ScoreKey,
+} from '../lib/gradeEntry';
 import type {
   GradeEntryClassesData,
-  GradeEntryColumn,
-  GradeEntryColumns,
   GradeEntryCourse,
   GradeEntryGridData,
   GradeEntryStudent,
@@ -17,329 +33,15 @@ interface GradeEntryProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-const FIVE = [
-  { label: '优秀', score: '95.02', min: 90 },
-  { label: '良好', score: '85.02', min: 80 },
-  { label: '中等', score: '75.02', min: 70 },
-  { label: '及格', score: '65.02', min: 60 },
-  { label: '不及格', score: '45.02', min: 40 },
-  { label: '不及格L', score: '25.02', min: 0 },
-];
-
-const REMARKS = [
-  { value: '', label: '正常' },
-  { value: '01,0,0,,0', label: '舞弊' },
-  { value: '02,0,0,,0', label: '缺考' },
-  { value: '03,,0,,0', label: '缓考' },
-];
-
-const SCORE_KEYS = ['pscj', 'zkcj', 'mkcj', 'jncj'] as const;
-
-type ScoreKey = (typeof SCORE_KEYS)[number];
-type BulkTarget = ScoreKey | 'zhcj';
-type BulkMode = 'match' | 'order';
-
-interface BulkMatch {
-  studentId: string;
-  value: string;
-}
-
-interface BulkIssue {
-  line: number;
-  text: string;
-  reason: string;
-}
-
-interface BulkPreview {
-  matches: BulkMatch[];
-  issues: BulkIssue[];
-  locked: number;
-  overwrite: number;
-}
-
-interface BulkTargetOption {
-  key: BulkTarget;
-  label: string;
-  column: GradeEntryColumn;
-}
-
-const BULK_HEADER = /^(序号|学号|姓名|学生|学生姓名|成绩|分数|平时成绩|期中成绩|期末成绩|技能成绩|综合成绩)$/;
-
-function normalizeStudentId(value: string) {
-  return value.trim().replace(/^['"]|['"]$/g, '').replace(/\.0+$/, '');
-}
-
-function cleanBulkCell(value: string) {
-  return value.trim().replace(/^["']|["']$/g, '').trim();
-}
-
-function splitBulkLine(line: string) {
-  const text = line.trim();
-  if (!text) return [];
-  let cells: string[] = [];
-  if (text.includes('\t')) cells = text.split('\t');
-  else if (text.includes('，')) cells = text.split('，');
-  else if (text.includes(',')) cells = text.split(',');
-  else {
-    const wide = text.split(/\s{2,}/).map(cleanBulkCell).filter(Boolean);
-    if (wide.length >= 2) cells = wide;
-    else {
-      const parts = text.split(/\s+/).map(cleanBulkCell).filter(Boolean);
-      if (parts.length >= 2) cells = [parts.slice(0, -1).join(' '), parts[parts.length - 1]];
-      else cells = parts;
-    }
-  }
-  const cleaned = cells.map(cleanBulkCell);
-  while (cleaned.length && !cleaned[cleaned.length - 1]) cleaned.pop();
-  return cleaned;
-}
-
-function parseBulkScore(raw: string, format: string): { value: string } | { error: string } {
-  const text = cleanBulkCell(raw);
-  if (!text) return { error: '成绩为空' };
-  if (format === '02') {
-    const level = FIVE.find((item) => item.label === text);
-    if (level) return { value: level.score };
-    const numeric = Number(text);
-    if (Number.isFinite(numeric) && numeric >= 0 && numeric <= 100) {
-      return { value: representativeOf(labelOf(numeric)) };
-    }
-    return { error: '五级制只接受优秀/良好/中等/及格/不及格，或 0–100 的数字' };
-  }
-  const numeric = Number(text);
-  if (!Number.isFinite(numeric) || numeric < 0 || numeric > 100) {
-    return { error: `「${text}」不是 0–100 的数字` };
-  }
-  return { value: String(numeric) };
-}
-
-function sameScoreValue(left: string, right: string, format: string) {
-  if (String(left).trim() === String(right).trim()) return true;
-  if (format === '02') {
-    const a = scoreOf(left);
-    const b = scoreOf(right);
-    return a !== null && b !== null && a === b;
-  }
-  const a = Number(left);
-  const b = Number(right);
-  return Number.isFinite(a) && Number.isFinite(b) && a === b;
-}
-
-function bulkTargetsFor(grid: GradeEntryGridData): BulkTargetOption[] {
-  const options: BulkTargetOption[] = [];
-  for (const key of SCORE_KEYS) {
-    const column = grid.columns[key];
-    if (!column?.visible) continue;
-    options.push({ key, label: column.label, column });
-  }
-  if (grid.columns.zhcj.only) {
-    options.push({ key: 'zhcj', label: '综合成绩', column: grid.columns.zhcj });
-  }
-  return options;
-}
-
-function targetValue(row: GradeEntryStudent, target: BulkTarget) {
-  return String(row[target] ?? '');
-}
-
-function parseBulkPaste(
-  text: string,
-  target: BulkTarget,
-  mode: BulkMode,
-  rows: GradeEntryStudent[],
-  column: GradeEntryColumn,
-): BulkPreview {
-  const idMap = new Map<string, GradeEntryStudent>();
-  const nameMap = new Map<string, GradeEntryStudent[]>();
-  for (const row of rows) {
-    idMap.set(normalizeStudentId(row.studentId), row);
-    const name = row.name.trim();
-    const list = nameMap.get(name) || [];
-    list.push(row);
-    nameMap.set(name, list);
-  }
-
-  const matches = new Map<string, BulkMatch>();
-  const issues: BulkIssue[] = [];
-  let locked = 0;
-  let overwrite = 0;
-  let orderIndex = 0;
-  let firstLine = true;
-
-  const lineList = text.split(/\r?\n/);
-  let first = 0;
-  let last = lineList.length;
-  while (first < last && !lineList[first].trim()) first += 1;
-  while (last > first && !lineList[last - 1].trim()) last -= 1;
-
-  for (let lineIndex = first; lineIndex < last; lineIndex += 1) {
-    const line = lineList[lineIndex];
-    if (!line.trim()) {
-      if (mode === 'order') {
-        const row = rows[orderIndex];
-        orderIndex += 1;
-        issues.push({
-          line: lineIndex + 1,
-          text: '(空行)',
-          reason: row ? `空行对应 ${row.name}，未填入成绩` : '空行超出表格人数',
-        });
-      }
-      continue;
-    }
-    const cells = splitBulkLine(line);
-    if (!cells.length) continue;
-    if (firstLine && cells.some((cell) => BULK_HEADER.test(cell))) {
-      firstLine = false;
-      continue;
-    }
-    firstLine = false;
-
-    const scoreRaw = cells[cells.length - 1] || '';
-    if (mode === 'order') {
-      const row = rows[orderIndex];
-      orderIndex += 1;
-      if (!row) {
-        issues.push({ line: lineIndex + 1, text: line.trim(), reason: `超出当前表格 ${rows.length} 人` });
-        continue;
-      }
-      const parsed = parseBulkScore(scoreRaw, column.format);
-      if ('error' in parsed) {
-        issues.push({ line: lineIndex + 1, text: line.trim(), reason: parsed.error });
-        continue;
-      }
-      if (remarkLabel(row.bz)) {
-        locked += 1;
-        continue;
-      }
-      const old = targetValue(row, target);
-      if (old.trim() && !sameScoreValue(old, parsed.value, column.format)) overwrite += 1;
-      matches.set(row.studentId, { studentId: row.studentId, value: parsed.value });
-      continue;
-    }
-
-    if (cells.length < 2) {
-      issues.push({ line: lineIndex + 1, text: line.trim(), reason: '缺少学号/姓名或成绩' });
-      continue;
-    }
-
-    let identifier = '';
-    for (let index = 0; index < cells.length - 1; index += 1) {
-      const candidate = cells[index].trim();
-      if (!candidate) continue;
-      const byId = idMap.has(normalizeStudentId(candidate));
-      const byName = (nameMap.get(candidate) || []).length === 1;
-      if (byId || byName) {
-        identifier = candidate;
-        break;
-      }
-    }
-    if (!identifier) identifier = cells[0].trim();
-
-    const byId = idMap.get(normalizeStudentId(identifier));
-    const byName = nameMap.get(identifier) || [];
-    const row = byId || (byName.length === 1 ? byName[0] : undefined);
-    if (!row) {
-      const reason = byName.length > 1
-        ? `姓名「${identifier}」对应多名学生，请改用学号`
-        : `未找到「${identifier}」对应的学生`;
-      issues.push({ line: lineIndex + 1, text: line.trim(), reason });
-      continue;
-    }
-    if (matches.has(row.studentId)) {
-      issues.push({ line: lineIndex + 1, text: line.trim(), reason: `学号 ${row.studentId} 重复` });
-      continue;
-    }
-    if (remarkLabel(row.bz)) {
-      locked += 1;
-      continue;
-    }
-    const parsed = parseBulkScore(scoreRaw, column.format);
-    if ('error' in parsed) {
-      issues.push({ line: lineIndex + 1, text: line.trim(), reason: parsed.error });
-      continue;
-    }
-    const old = targetValue(row, target);
-    if (old.trim() && !sameScoreValue(old, parsed.value, column.format)) overwrite += 1;
-    matches.set(row.studentId, { studentId: row.studentId, value: parsed.value });
-  }
-
-  return { matches: [...matches.values()], issues, locked, overwrite };
-}
-
 function focusBulkCell(element: HTMLElement) {
   element.focus();
   if (element instanceof HTMLInputElement) element.select();
 }
 
-function round1(value: number) {
-  return Math.round(value * 10) / 10;
-}
-
-function scoreOf(value: string): number | null {
-  const text = String(value ?? '').trim();
-  if (!text) return null;
-  const numeric = Number(text);
-  if (Number.isFinite(numeric)) return numeric;
-  const level = FIVE.find((item) => item.label === text);
-  return level ? Number(level.score) : null;
-}
-
-function labelOf(score: number) {
-  return FIVE.find((item) => score >= item.min)?.label || '不及格L';
-}
-
-function representativeOf(label: string) {
-  return FIVE.find((item) => item.label === label)?.score || '';
-}
-
-function valueLabel(value: string) {
-  if (!value) return '';
-  const numeric = Number(value);
-  return Number.isFinite(numeric) ? labelOf(numeric) : value;
-}
-
-function remarkLabel(value: unknown) {
-  const code = String(value ?? '').split(',')[0].trim();
-  return code === '01' ? '舞弊' : code === '02' ? '缺考' : code === '03' ? '缓考' : '';
-}
-
-function computeTotal(row: GradeEntryStudent, columns: GradeEntryColumns) {
-  const bzCode = String(row.bz || '').split(',')[0].trim();
-  if (bzCode === '01' || bzCode === '02') return '0';
-  if (bzCode === '03') return '';
-  if (columns.zhcj.only) return row.zhcj;
-  let sum = 0;
-  let hasAny = false;
-  for (const key of SCORE_KEYS) {
-    const meta = columns[key];
-    if (!meta?.visible || !meta.percent) continue;
-    const value = scoreOf(row[key]);
-    if (value === null) return '';
-    hasAny = true;
-    sum += value * (meta.percent / 100);
-  }
-  if (!hasAny) return '';
-  return columns.zhcj.format === '02' ? labelOf(round1(sum)) : String(round1(sum));
-}
-
-function rowComplete(row: GradeEntryStudent, columns: GradeEntryColumns) {
-  const bzCode = String(row.bz || '').split(',')[0].trim();
-  if (bzCode === '01' || bzCode === '02' || bzCode === '03') return true;
-  if (columns.zhcj.only) return scoreOf(row.zhcj) !== null;
-  for (const key of SCORE_KEYS) {
-    const meta = columns[key];
-    if (!meta?.visible || !meta.percent) continue;
-    if (scoreOf(row[key]) === null) return false;
-  }
-  return true;
-}
-
-function isInvalidScore(value: string) {
-  if (!String(value || '').trim()) return false;
-  const numeric = Number(value);
-  return !Number.isFinite(numeric) || numeric < 0 || numeric > 100;
-}
-
+/**
+ * 成绩登记册录入：课程列表 → 学生成绩表（单格录入 / 批量粘贴 / 筛选）→ 暂存或提交。
+ * 纯计算（解析粘贴、算综合成绩、统计）都在 lib/gradeEntry.ts，这里只管状态与交互。
+ */
 export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryProps) {
   const cached = readApiCache<GradeEntryClassesData>('grade-entry/classes', term);
   const [courses, setCourses] = useState<GradeEntryCourse[]>(cached?.items ?? []);
@@ -366,6 +68,18 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
   const dirtyChangeRef = useRef(onDirtyChange);
   const bulkRef = useRef<HTMLElement | null>(null);
   const confirm = useConfirm();
+
+  // 行组件靠 memo 跳过重渲染，回调必须是稳定引用；最新状态放 ref 里读。
+  const gridRef = useRef<GradeEntryGridData | null>(null);
+  const rowsRef = useRef<GradeEntryStudent[]>([]);
+  const savingRef = useRef(false);
+  const bulkTargetsRef = useRef<BulkTargetOption[]>([]);
+  useEffect(() => {
+    gridRef.current = grid;
+    rowsRef.current = rows;
+    savingRef.current = Boolean(saving);
+    bulkTargetsRef.current = bulkTargets;
+  });
 
   useEffect(() => {
     dirtyChangeRef.current = onDirtyChange;
@@ -481,19 +195,16 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
     return () => window.removeEventListener('beforeunload', handler);
   }, [dirty]);
 
-  const filled = useMemo(() => rows.filter((row) => (
-    row.zhcj || row.bz || SCORE_KEYS.some((key) => String(row[key] || '').trim())
-  )).length, [rows]);
+  // 一次遍历拿到三项统计，避免大表格上扫三遍。
+  const { filled, missing, invalid } = useMemo(
+    () => summarizeRows(rows, grid?.columns ?? null),
+    [rows, grid],
+  );
 
-  const missing = useMemo(() => {
-    if (!grid) return 0;
-    return rows.filter((row) => !rowComplete(row, grid.columns)).length;
-  }, [rows, grid]);
-
-  const invalid = useMemo(() => rows.filter((row) => (
-    SCORE_KEYS.some((key) => isInvalidScore(row[key]))
-    || Boolean(grid?.columns.zhcj.only && grid.columns.zhcj.format !== '02' && isInvalidScore(row.zhcj))
-  )).length, [rows, grid]);
+  const visibleKeys = useMemo<readonly ScoreKey[]>(
+    () => SCORE_KEYS.filter((key) => grid?.columns[key]?.visible),
+    [grid],
+  );
 
   const filteredRows = useMemo(() => {
     const keyword = query.trim().toLowerCase();
@@ -515,27 +226,36 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
     return parseBulkPaste(bulkText, bulkTarget, bulkMode, rows, bulkTargetMeta);
   }, [grid, bulkOpen, bulkTargetMeta, bulkText, bulkTarget, bulkMode, rows]);
 
-  function updateRow(studentId: string, patch: Partial<GradeEntryStudent>, recompute = true) {
-    if (!grid || saving) return;
+  const updateRow = useCallback((studentId: string, patch: Partial<GradeEntryStudent>, recompute = true) => {
+    const currentGrid = gridRef.current;
+    if (!currentGrid || savingRef.current) return;
     setDirty(true);
     setNotice('');
     setError('');
     setRows((current) => current.map((row) => {
       if (row.studentId !== studentId) return row;
       const next = { ...row, ...patch };
-      if (recompute) next.zhcj = computeTotal(next, grid.columns);
+      if (recompute) next.zhcj = computeTotal(next, currentGrid.columns);
       return next;
     }));
-  }
+  }, []);
 
-  function updateScore(studentId: string, key: typeof SCORE_KEYS[number], value: string) {
+  const handleScoreChange = useCallback((studentId: string, key: ScoreKey, value: string) => {
     updateRow(studentId, { [key]: value } as Partial<GradeEntryStudent>);
-  }
+  }, [updateRow]);
 
-  async function updateRemark(studentId: string, value: string): Promise<boolean> {
-    if (saving) return false;
+  const handleTotalChange = useCallback((studentId: string, value: string) => {
+    updateRow(studentId, { zhcj: value }, false);
+  }, [updateRow]);
+
+  const handleNoteChange = useCallback((studentId: string, value: string) => {
+    updateRow(studentId, { bz1: value }, false);
+  }, [updateRow]);
+
+  const updateRemark = useCallback(async (studentId: string, value: string): Promise<boolean> => {
+    if (savingRef.current) return false;
     const code = value.split(',')[0];
-    const row = rows.find((item) => item.studentId === studentId);
+    const row = rowsRef.current.find((item) => item.studentId === studentId);
     const hasScore = row ? SCORE_KEYS.some((key) => String(row[key] || '').trim()) : false;
     if (code && hasScore) {
       const ok = await confirm({
@@ -559,7 +279,49 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
       updateRow(studentId, patch);
     }
     return true;
-  }
+  }, [confirm, updateRow]);
+
+  const handleRemarkChange = useCallback((studentId: string, value: string, select: HTMLSelectElement) => {
+    const original = rowsRef.current.find((item) => item.studentId === studentId)?.bz ?? '';
+    void updateRemark(studentId, value).then((ok) => {
+      // 用户取消时 state 没变，React 不会重绘这个下拉，手动选回原值。
+      if (!ok) select.value = original;
+    });
+  }, [updateRemark]);
+
+  const handleScoreKeyDown = useCallback((event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Enter' || event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.currentTarget.dataset.scoreKey as BulkTarget | undefined;
+    if (!target) return;
+    event.preventDefault();
+    const cells = [...document.querySelectorAll<HTMLElement>(`[data-score-key="${target}"]`)]
+      .filter((cell) => !cell.hasAttribute('disabled'));
+    const index = cells.indexOf(event.currentTarget);
+    if (index < 0) return;
+    if (index < cells.length - 1) {
+      focusBulkCell(cells[index + 1]);
+      return;
+    }
+    const targetKeys = bulkTargetsRef.current.map((item) => item.key);
+    const targetIndex = targetKeys.indexOf(target);
+    const nextKey = targetKeys[targetIndex + 1];
+    if (nextKey) {
+      const first = document.querySelector<HTMLElement>(`[data-score-key="${nextKey}"]:not([disabled])`);
+      if (first) focusBulkCell(first);
+    }
+  }, []);
+
+  const handleCellPaste = useCallback((event: ClipboardEvent<HTMLElement>) => {
+    const target = event.currentTarget.dataset.scoreKey as BulkTarget | undefined;
+    if (!target || !bulkTargetsRef.current.some((item) => item.key === target)) return;
+    const text = event.clipboardData.getData('text/plain');
+    if (!text || !/[\r\n\t]/.test(text)) return;
+    event.preventDefault();
+    setBulkTarget(target);
+    setBulkMode('match');
+    setBulkText(text);
+    setBulkOpen(true);
+  }, []);
 
   function toggleBulk() {
     if (saving) return;
@@ -577,41 +339,6 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
     setBulkOpen(false);
     setBulkText('');
     setBulkMode('match');
-  }
-
-  function handleCellPaste(event: ClipboardEvent<HTMLElement>) {
-    if (!grid) return;
-    const target = event.currentTarget.dataset.scoreKey as BulkTarget | undefined;
-    if (!target || !bulkTargets.some((item) => item.key === target)) return;
-    const text = event.clipboardData.getData('text/plain');
-    if (!text || !/[\r\n\t]/.test(text)) return;
-    event.preventDefault();
-    setBulkTarget(target);
-    setBulkMode('match');
-    setBulkText(text);
-    setBulkOpen(true);
-  }
-
-  function handleScoreKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.key !== 'Enter' || event.metaKey || event.ctrlKey || event.altKey) return;
-    const target = event.currentTarget.dataset.scoreKey as BulkTarget | undefined;
-    if (!target) return;
-    event.preventDefault();
-    const cells = [...document.querySelectorAll<HTMLElement>(`[data-score-key="${target}"]`)]
-      .filter((cell) => !cell.hasAttribute('disabled'));
-    const index = cells.indexOf(event.currentTarget);
-    if (index < 0) return;
-    if (index < cells.length - 1) {
-      focusBulkCell(cells[index + 1]);
-      return;
-    }
-    const targetKeys = bulkTargets.map((item) => item.key);
-    const targetIndex = targetKeys.indexOf(target);
-    const nextKey = targetKeys[targetIndex + 1];
-    if (nextKey) {
-      const first = document.querySelector<HTMLElement>(`[data-score-key="${nextKey}"]:not([disabled])`);
-      if (first) focusBulkCell(first);
-    }
   }
 
   async function applyBulkPaste() {
@@ -835,101 +562,23 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
             </p>
 
             {bulkOpen && (
-              <section ref={bulkRef} id="grade-bulk-panel" className="ge-bulk" aria-label="批量粘贴成绩">
-                <div className="ge-bulk-head">
-                  <div>
-                    <strong>批量粘贴成绩</strong>
-                    <span className="ge-bulk-sub">一次填一列，可反复粘贴</span>
-                  </div>
-                  <button className="ge-bulk-close" type="button" aria-label="关闭批量粘贴" onClick={closeBulk}>×</button>
-                </div>
-                <p className="ge-bulk-hint">
-                  从 Excel 复制「学号/姓名 + 成绩」两列粘贴；只有一列纯分数时选“按表格顺序”。已设置缺考、舞弊或缓考备注的学生会自动跳过。
-                </p>
-                <div className="ge-bulk-controls">
-                  <label className="ge-bulk-target">
-                    <span>录入列</span>
-                    <select
-                      className="ge-input"
-                      value={bulkTarget}
-                      onChange={(event) => setBulkTarget(event.target.value as BulkTarget)}
-                    >
-                      {bulkTargets.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
-                    </select>
-                  </label>
-                  <div className="ge-bulk-modes" role="group" aria-label="粘贴匹配方式">
-                    <label>
-                      <input
-                        type="radio"
-                        name="grade-bulk-mode"
-                        checked={bulkMode === 'match'}
-                        onChange={() => setBulkMode('match')}
-                      />
-                      按学号/姓名匹配
-                    </label>
-                    <label className={canOrderPaste ? '' : 'is-disabled'}>
-                      <input
-                        type="radio"
-                        name="grade-bulk-mode"
-                        checked={bulkMode === 'order'}
-                        disabled={!canOrderPaste}
-                        onChange={() => setBulkMode('order')}
-                      />
-                      按表格顺序
-                    </label>
-                  </div>
-                </div>
-                {bulkMode === 'order' && (
-                  <p className="ge-bulk-note">
-                    {canOrderPaste
-                      ? '按当前表格从上到下的顺序对应粘贴行，请确认 Excel 行序与表格一致。'
-                      : '有查找或“只看未完成”筛选时不能按顺序填入，请先清除筛选。'}
-                  </p>
-                )}
-                <textarea
-                  className="ge-input ge-bulk-text"
-                  rows={5}
-                  spellCheck={false}
-                  value={bulkText}
-                  placeholder={'2501011232\t80\n2501011233\t90'}
-                  aria-label="批量粘贴内容"
-                  onChange={(event) => setBulkText(event.target.value)}
-                />
-                {bulkPreview && (
-                  <div className="ge-bulk-preview">
-                    <div className="ge-bulk-stats">
-                      <span className={bulkPreview.matches.length ? 'is-ok' : ''}>匹配 {bulkPreview.matches.length} 人</span>
-                      {bulkPreview.overwrite > 0 && <span className="is-warn">覆盖已有 {bulkPreview.overwrite} 人</span>}
-                      {bulkPreview.locked > 0 && <span>跳过备注 {bulkPreview.locked} 人</span>}
-                      {bulkPreview.issues.length > 0 && <span className="is-error">异常 {bulkPreview.issues.length} 行</span>}
-                    </div>
-                    {bulkPreview.issues.length > 0 && (
-                      <ul className="ge-bulk-issues">
-                        {bulkPreview.issues.slice(0, 4).map((issue) => (
-                          <li key={`${issue.line}-${issue.text}`}>
-                            第 {issue.line} 行：{issue.reason}
-                          </li>
-                        ))}
-                        {bulkPreview.issues.length > 4 && (
-                          <li>还有 {bulkPreview.issues.length - 4} 行未显示…</li>
-                        )}
-                      </ul>
-                    )}
-                  </div>
-                )}
-                <div className="ge-bulk-actions">
-                  <button className="kbtn ghost" type="button" disabled={Boolean(saving)} onClick={closeBulk}>取消</button>
-                  <button
-                    className="kbtn primary"
-                    type="button"
-                    disabled={Boolean(saving) || !bulkPreview?.matches.length}
-                    onClick={() => { void applyBulkPaste(); }}
-                  >
-                    {bulkPreview?.matches.length ? `填入 ${bulkPreview.matches.length} 人` : '填入表格'}
-                  </button>
-                </div>
-              </section>
+              <BulkPastePanel
+                panelRef={bulkRef}
+                targets={bulkTargets}
+                target={bulkTarget}
+                mode={bulkMode}
+                text={bulkText}
+                preview={bulkPreview}
+                canOrderPaste={canOrderPaste}
+                saving={Boolean(saving)}
+                onTargetChange={setBulkTarget}
+                onModeChange={setBulkMode}
+                onTextChange={setBulkText}
+                onClose={closeBulk}
+                onApply={() => { void applyBulkPaste(); }}
+              />
             )}
+
             <div className="grade-table-wrap ge-table-wrap" role="region" aria-label="成绩录入表，可滚动查看" tabIndex={0}>
               <table className="data-table grade-table ge-table">
                 <thead>
@@ -938,7 +587,7 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
                     <th scope="col">姓名</th>
                     <th scope="col">学号</th>
                     <th scope="col">行政班级</th>
-                    {SCORE_KEYS.filter((key) => grid.columns[key]?.visible).map((key) => (
+                    {visibleKeys.map((key) => (
                       <th key={key} scope="col">
                         {grid.columns[key].label}
                         {grid.columns[key].percent > 0 && <small>{grid.columns[key].percent}%</small>}
@@ -952,125 +601,26 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
                 <tbody>
                   {filteredRows.length === 0 && (
                     <tr className="is-placeholder">
-                      <td colSpan={4 + SCORE_KEYS.filter((key) => grid.columns[key]?.visible).length + 3}>
+                      <td colSpan={4 + visibleKeys.length + 3}>
                         {onlyMissing ? '没有未完成的学生' : '没有匹配的学生'}
                       </td>
                     </tr>
                   )}
-                  {filteredRows.map((row) => {
-                    const locked = Boolean(String(row.bz || '').split(',')[0]);
-                    return (
-                      <tr key={row.studentId}>
-                        <td>{row.index}</td>
-                        <td className="ge-name">{row.name}</td>
-                        <td className="ge-id">{row.studentId}</td>
-                        <td className="ge-class" title={row.className}>{row.className}</td>
-                        {SCORE_KEYS.filter((key) => grid.columns[key]?.visible).map((key) => {
-                          const meta = grid.columns[key];
-                          const invalidCell = isInvalidScore(row[key]);
-                          if (meta.format === '02') {
-                            return (
-                              <td key={key}>
-                                <select
-                                  className="ge-input"
-                                  aria-label={`${row.name} ${meta.label}`}
-                                  data-score-key={key}
-                                  value={valueLabel(row[key])}
-                                  disabled={locked || Boolean(saving)}
-                                  onKeyDown={handleScoreKeyDown}
-                                  onPaste={handleCellPaste}
-                                  onChange={(event) => updateScore(row.studentId, key, representativeOf(event.target.value))}
-                                >
-                                  <option value="">—</option>
-                                  {FIVE.map((item) => <option key={item.label} value={item.label}>{item.label}</option>)}
-                                </select>
-                              </td>
-                            );
-                          }
-                          return (
-                            <td key={key}>
-                              <input
-                                className={'ge-input' + (invalidCell ? ' is-invalid' : '')}
-                                inputMode="decimal"
-                                aria-label={`${row.name} ${meta.label}`}
-                                aria-invalid={invalidCell || undefined}
-                                data-score-key={key}
-                                value={row[key]}
-                                disabled={locked || Boolean(saving)}
-                                onFocus={(event) => event.currentTarget.select()}
-                                onKeyDown={handleScoreKeyDown}
-                                onPaste={handleCellPaste}
-                                onChange={(event) => updateScore(row.studentId, key, event.target.value)}
-                              />
-                            </td>
-                          );
-                        })}
-                        <td className="ge-total">
-                          {remarkLabel(row.bz) ? (
-                            <strong>{remarkLabel(row.bz)}</strong>
-                          ) : grid.columns.zhcj.only ? (
-                            grid.columns.zhcj.format === '02' ? (
-                              <select
-                                className="ge-input"
-                                aria-label={`${row.name} 综合成绩`}
-                                data-score-key="zhcj"
-                                value={valueLabel(row.zhcj)}
-                                disabled={locked || Boolean(saving)}
-                                onKeyDown={handleScoreKeyDown}
-                                onPaste={handleCellPaste}
-                                onChange={(event) => updateRow(row.studentId, { zhcj: representativeOf(event.target.value) }, false)}
-                              >
-                                <option value="">—</option>
-                                {FIVE.map((item) => <option key={item.label} value={item.label}>{item.label}</option>)}
-                              </select>
-                            ) : (
-                              <input
-                                className="ge-input"
-                                inputMode="decimal"
-                                aria-label={`${row.name} 综合成绩`}
-                                data-score-key="zhcj"
-                                value={row.zhcj}
-                                disabled={locked || Boolean(saving)}
-                                onFocus={(event) => event.currentTarget.select()}
-                                onKeyDown={handleScoreKeyDown}
-                                onPaste={handleCellPaste}
-                                onChange={(event) => updateRow(row.studentId, { zhcj: event.target.value }, false)}
-                              />
-                            )
-                          ) : (
-                            <strong>{row.zhcj || '—'}</strong>
-                          )}
-                        </td>
-                        <td>
-                          <select
-                            className="ge-input ge-remark"
-                            aria-label={`${row.name} 备注`}
-                            value={row.bz}
-                            disabled={Boolean(saving)}
-                            onChange={(event) => {
-                              const select = event.currentTarget;
-                              const next = select.value;
-                              void updateRemark(row.studentId, next).then((ok) => {
-                                // 用户取消时 state 没变，React 不会重绘这个下拉，手动选回原值。
-                                if (!ok) select.value = row.bz;
-                              });
-                            }}
-                          >
-                            {REMARKS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-                          </select>
-                        </td>
-                        <td>
-                          <input
-                            className="ge-input ge-note"
-                            aria-label={`${row.name} 说明`}
-                            value={row.bz1}
-                            disabled={Boolean(saving)}
-                            onChange={(event) => updateRow(row.studentId, { bz1: event.target.value }, false)}
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {filteredRows.map((row) => (
+                    <GradeRow
+                      key={row.studentId}
+                      row={row}
+                      columns={grid.columns}
+                      visibleKeys={visibleKeys}
+                      saving={Boolean(saving)}
+                      onScoreChange={handleScoreChange}
+                      onTotalChange={handleTotalChange}
+                      onRemarkChange={handleRemarkChange}
+                      onNoteChange={handleNoteChange}
+                      onScoreKeyDown={handleScoreKeyDown}
+                      onCellPaste={handleCellPaste}
+                    />
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -1123,43 +673,10 @@ export function GradeEntry({ term, onUnauthorized, onDirtyChange }: GradeEntryPr
         </p>
       )}
       {notice && <p className="entry-notice is-success" role="status">{notice}</p>}
-      {courses.length === 0 ? (
-        <EmptyState
-          title="本学期没有可录入的成绩"
-          message="教务未开放本学期成绩录入，或本学期没有你任课的班级。可在上方切换学期查看。"
-        />
-      ) : (
-        <ul className="ge-course-list">
-          {courses.map((course) => {
-            const final = course.submittedCount > 0;
-            const status = final
-              ? `已提交 ${course.submittedCount} 人`
-              : course.tempCount > 0 ? `已暂存 ${course.tempCount} 人` : '未录入';
-            return (
-              <li className="ge-course" key={`${course.kcdm}|${course.skbjdm}`}>
-                <div className="ge-course-main">
-                  <strong>{course.kcdm ? `[${course.kcdm}] ` : ''}{course.courseName}</strong>
-                  <span>
-                    {course.className || course.adminClass}
-                    {course.teacher ? ` · ${course.teacher}` : ''}
-                    {course.students ? ` · ${course.students} 人` : ''}
-                    {course.scoreMode ? ` · ${course.scoreMode}` : ''}
-                  </span>
-                </div>
-                <span className={'ge-status' + (final ? ' is-done' : course.tempCount ? ' is-temp' : '')}>{status}</span>
-                <button
-                  className="kbtn primary"
-                  type="button"
-                  disabled={final || !course.editable}
-                  onClick={() => { setNotice(''); setSelected(course); }}
-                >
-                  {final ? '已提交' : course.editable ? (course.tempCount ? '继续录入' : '录入成绩') : '已提交'}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      <GradeCourseList
+        courses={courses}
+        onSelect={(course) => { setNotice(''); setSelected(course); }}
+      />
     </div>
   );
 }

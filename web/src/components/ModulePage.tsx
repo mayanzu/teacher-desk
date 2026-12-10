@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { api, readApiCache, errorMessage, isUnauthorized, isUnimplemented } from '../api';
+import { api, readApiCache, errorMessage } from '../api';
 import { downloadFile, type DownloadPhase } from '../lib/download';
+import { useCachedResource } from '../lib/useCachedResource';
 import { useRefreshRequest, useRefreshConsumer } from '../lib/useRefreshRequest';
 import { useConfirm } from './ConfirmDialog';
 import { ExportButton } from './ExportButton';
@@ -88,17 +89,18 @@ interface GenericProps {
 
 function GenericFeatureTable({ module, term, onUnauthorized }: GenericProps) {
   const config = MODULES[module];
-  const cached = readApiCache<FeaturePayload>(module, term);
-  const [loading, setLoading] = useState(!cached);
-  const [error, setError] = useState('');
-  const [warning, setWarning] = useState('');
-  const [pending, setPending] = useState(false);
-  const [pendingMessage, setPendingMessage] = useState('');
-  const [rows, setRows] = useState<Record<string, unknown>[]>((cached?.items ?? []) as Record<string, unknown>[]);
-  const [note, setNote] = useState(cached?.note ?? '');
   const { token: refreshToken, requestRefresh } = useRefreshRequest(`${module}:${term}`);
   const { forceFor } = useRefreshConsumer();
   const { forceFor: forceForRoster } = useRefreshConsumer();
+  const { data, loading, error, warning, pending } = useCachedResource<FeaturePayload>({
+    key: `${module}:${term}:${refreshToken}`,
+    readCache: () => readApiCache<FeaturePayload>(module, term),
+    load: (refresh) => api.feature(module, term, { refresh }) as Promise<FeaturePayload>,
+    force: () => forceFor(refreshToken),
+    onUnauthorized,
+  });
+  const rows = (data?.items ?? []) as Record<string, unknown>[];
+  const note = data?.note ?? '';
   const [rosterClasses, setRosterClasses] = useState<RosterClass[]>(readApiCache<{ items: RosterClass[] }>('roster/classes', term)?.items ?? []);
   const [downloadError, setDownloadError] = useState('');
 
@@ -110,51 +112,6 @@ function GenericFeatureTable({ module, term, onUnauthorized }: GenericProps) {
       setDownloadError(errorMessage(err));
     }
   };
-
-  useEffect(() => {
-    let cancelled = false;
-    const force = forceFor(refreshToken);
-    const snapshot = readApiCache<FeaturePayload>(module, term);
-    setLoading(!snapshot);
-    setError('');
-    setWarning('');
-    setPending(false);
-    setPendingMessage('');
-    // 有缓存快照才覆盖当前内容；普通“刷新失败”不能先把已显示的数据清掉（review R06）
-    if (snapshot) {
-      setRows((snapshot.items ?? []) as Record<string, unknown>[]);
-      setNote(snapshot.note ?? '');
-    }
-    api
-      .feature(module, term, { refresh: force })
-      .then((payload) => {
-        if (cancelled) return;
-        const items = (payload as FeaturePayload | null)?.items;
-        setRows(Array.isArray(items) ? (items as Record<string, unknown>[]) : []);
-        setNote((payload as FeaturePayload | null)?.note ?? '');
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        if (isUnauthorized(err)) {
-          onUnauthorized();
-          return;
-        }
-        if (isUnimplemented(err)) {
-          setPending(true);
-          setPendingMessage(errorMessage(err));
-          return;
-        }
-        // 已有可显示数据时保留内容，只提示刷新失败（review R06）
-        if (snapshot || rows.length) setWarning(`刷新失败（${errorMessage(err)}），正在显示上一次加载的数据。`);
-        else setError(errorMessage(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [module, term, refreshToken, onUnauthorized, forceFor]);
 
   useEffect(() => {
     if (module !== 'tasks') return;
@@ -212,7 +169,7 @@ function GenericFeatureTable({ module, term, onUnauthorized }: GenericProps) {
           <>
             <PendingState
               title="该模块解析开发中"
-              message={pendingMessage || `${config.title}的解析功能还在开发中。`}
+              message={pending || `${config.title}的解析功能还在开发中。`}
               hint="页面骨架与样式已就绪，接口接通后即可直接展示真实数据。"
             />
             <div className="table-skeleton" aria-hidden="true">

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api, readApiCache, errorMessage, isUnauthorized } from '../api';
 import { downloadFile, type DownloadPhase } from '../lib/download';
+import { useCachedResource } from '../lib/useCachedResource';
 import { useRefreshRequest, useRefreshConsumer } from '../lib/useRefreshRequest';
 import { ExportButton } from './ExportButton';
-import type { ProgressSummaryData, ProgressSummaryFailure, ProgressSummaryGroup } from '../types';
+import type { ProgressSummaryData } from '../types';
 import { EmptyState, ErrorState, LoadingState } from './StateViews';
 
 interface ProgressViewProps {
@@ -12,64 +13,21 @@ interface ProgressViewProps {
 }
 
 export function ProgressView({ term, onUnauthorized }: ProgressViewProps) {
-  const cached = readApiCache<ProgressSummaryData>('progress/summary', term);
-  const [groups, setGroups] = useState<ProgressSummaryGroup[]>(cached?.items ?? []);
-  const [failures, setFailures] = useState<ProgressSummaryFailure[]>(cached?.failures ?? []);
-  const [loading, setLoading] = useState(!cached);
-  const [error, setError] = useState('');
-  const [warning, setWarning] = useState('');
-  const [expanded, setExpanded] = useState<string | null>(null);
   const { token: refreshToken, requestRefresh } = useRefreshRequest(`progress:${term}`);
   const { forceFor } = useRefreshConsumer();
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState('');
 
-  const handleError = useCallback(
-    (err: unknown) => {
-      if (isUnauthorized(err)) {
-        onUnauthorized();
-        return;
-      }
-      setError(errorMessage(err));
-    },
-    [onUnauthorized],
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    const force = forceFor(refreshToken);
-    const snapshot = readApiCache<ProgressSummaryData>('progress/summary', term);
-    setLoading(!snapshot);
-    // 有缓存快照才覆盖；刷新失败时保留已显示的汇总（review R06）
-    if (snapshot) {
-      setGroups(snapshot.items ?? []);
-      setFailures(snapshot.failures ?? []);
-    }
-    setError('');
-    setWarning('');
-    api
-      .progressSummary(term, { refresh: force })
-      .then((data) => {
-        if (cancelled) return;
-        setGroups(data.items ?? []);
-        setFailures(data.failures ?? []);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        if (isUnauthorized(err)) {
-          onUnauthorized();
-          return;
-        }
-        // 已有汇总时保留内容并提示（review R06）
-        if (snapshot || groups.length) setWarning(`刷新失败（${errorMessage(err)}），正在显示上一次汇总的数据。`);
-        else handleError(err);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [term, refreshToken, handleError, onUnauthorized, forceFor]);
+  const { data, loading, error, warning } = useCachedResource<ProgressSummaryData>({
+    key: `progress/summary:${term}:${refreshToken}`,
+    readCache: () => readApiCache<ProgressSummaryData>('progress/summary', term),
+    load: (refresh) => api.progressSummary(term, { refresh }),
+    force: () => forceFor(refreshToken),
+    onUnauthorized,
+    staleHint: '正在显示上一次汇总的数据。',
+  });
+  const groups = data?.items ?? [];
+  const failures = data?.failures ?? [];
 
   const download = async (url: string, name: string, onPhase?: (phase: DownloadPhase) => void) => {
     setDownloadError('');

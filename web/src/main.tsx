@@ -7,6 +7,7 @@ import './styles/comic.css';
 import './styles/app.css';
 import './styles/entry.css';
 import './styles/internship.css';
+import './styles/polish.css';
 
 const container = document.getElementById('root');
 

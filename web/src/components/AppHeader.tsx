@@ -6,13 +6,14 @@ export const PAGES: { key: PageKey; label: string }[] = [
   { key: 'tasks', label: '教学任务' },
   { key: 'progress', label: '教学进度' },
   { key: 'grades', label: '成绩' },
+  { key: 'internship', label: '实习周志' },
 ];
 
 interface AppHeaderProps {
   username: string;
   terms: Term[];
   term: string;
-  onTermChange: (value: string) => void;
+  onTermChange: (value: string) => boolean;
   page: PageKey;
   onPageChange: (page: PageKey) => void;
   onLogout: () => void;
@@ -47,7 +48,14 @@ export function AppHeader({ username, terms, term, onTermChange, page, onPageCha
           <div className="product-meta">
             <label className="term-select">
               <span className="visually-hidden">选择学期</span>
-              <select value={term} onChange={(event) => onTermChange(event.target.value)} disabled={terms.length === 0}>
+              <select
+                value={term}
+                disabled={terms.length === 0}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  if (!onTermChange(next)) event.target.value = term;
+                }}
+              >
                 {terms.length === 0 && <option value="">暂无学期数据</option>}
                 {terms.map((item) => (
                   <option key={item.value} value={item.value}>

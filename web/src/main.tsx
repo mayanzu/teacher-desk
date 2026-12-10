@@ -4,6 +4,7 @@ import App from './App';
 import './styles/comic.css';
 import './styles/app.css';
 import './styles/entry.css';
+import './styles/internship.css';
 
 const container = document.getElementById('root');
 

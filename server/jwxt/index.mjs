@@ -4,5 +4,7 @@ export * from './schedule.mjs';
 export * from './terms.mjs';
 export * from './grades-register.mjs';
 export * from './course-grades.mjs';
+export * from './grade-entry.mjs';
 export * from './progress.mjs';
 export * from './roster.mjs';
+export * from './internship-logs.mjs';

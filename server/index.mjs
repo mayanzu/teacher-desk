@@ -11,7 +11,7 @@ import { fetchConcurrency, mapWithConcurrency } from './jwxt/concurrency.mjs';
 import { shouldWarmUp, warmUp } from './warmup.mjs';
 import { startKeepAlive } from './keepAlive.mjs';
 import { contextFor, persistSession, rotateContext, dropContext, resetContextCaches, sweepSessions } from './sessionStore.mjs';
-import { getTasks, getTerms, getProgress, getGrades, buildProgressPayload, saveProgressEntry, getProgressCopyTerms, getProgressCopyClasses, copyProgressFromClass, buildProgressCsv, getRoster, buildRosterCsv, buildRosterListHtml, getCourseGradeClasses, getCourseGradesReport, exportCourseGradesPdf, exportCourseGradesExcel, exportProgressPdf } from './jwxt/index.mjs';
+import { getTasks, getTerms, getProgress, getGrades, buildProgressPayload, saveProgressEntry, getProgressCopyTerms, getProgressCopyClasses, copyProgressFromClass, buildProgressCsv, getRoster, buildRosterCsv, buildRosterListHtml, getCourseGradeClasses, getCourseGradesReport, exportCourseGradesPdf, exportCourseGradesExcel, exportProgressPdf, getGradeEntryClasses, getGradeEntryGrid, findEntryItem, saveGradeEntry, getInternshipLogs, getInternshipLogDetail, gradeInternshipLogs, gradeAndSubmitInternshipLogs } from './jwxt/index.mjs';
 import { buildRosterPdf, resolveRosterFont } from './jwxt/rosterPdf.mjs';
 import { loadTerms, loadScheduleView, loadProgressClasses, loadProgressSummary, loadProgressEntry, invalidateProgressAfterSave, peekScheduleTeacher } from './data.mjs';
 
@@ -342,6 +342,57 @@ async function handleRequest(req, res, scope) {
       return json(res, 200, { terms, current: terms[0]?.value || '' });
     }
 
+    // 原版教务系统“实习指导 → 实习过程”的日志列表。
+    if (url.pathname === '/api/internship/logs' && req.method === 'GET') {
+      const s = await ensureSession(ctx);
+      const term = url.searchParams.get('term') || '';
+      if (!/^\d{4},[01]$/.test(term)) return json(res, 400, { error: 'term 需形如 2026,0' });
+      const data = await cache(`internshipLogs:${term}`, () => getInternshipLogs(s, { term }));
+      return json(res, 200, data);
+    }
+
+    if (url.pathname === '/api/internship/logs/detail' && req.method === 'GET') {
+      const s = await ensureSession(ctx);
+      const term = url.searchParams.get('term') || '';
+      const type = url.searchParams.get('type') || '';
+      const id = url.searchParams.get('id') || '';
+      const title = url.searchParams.get('title') || '';
+      if (!/^\d{4},[01]$/.test(term)) return json(res, 400, { error: 'term 需形如 2026,0' });
+      if (!['weekly', 'monthly', 'daily'].includes(type)) return json(res, 400, { error: 'type 无效' });
+      if (!id) return json(res, 400, { error: '缺少 id' });
+      const data = await cache(`internshipLogDetail:${term}:${type}:${id}:${title}`, () =>
+        getInternshipLogDetail(s, { term, type, id, title }));
+      return json(res, 200, data);
+    }
+
+    if (url.pathname === '/api/internship/grade' && req.method === 'POST') {
+      const s = await ensureSession(ctx);
+      const body = await readJson(req);
+      if (body === TOO_LARGE) return json(res, 413, { error: '请求体过大' });
+      if (!body || typeof body !== 'object' || Array.isArray(body) || !/^\d{4},[01]$/.test(body.term)) {
+        return json(res, 400, { error: '请求体需要 term，例如 2026,0' });
+      }
+      const includeReviewed = body.includeReviewed === true;
+      const writeBack = body.writeBack === true;
+      if (writeBack && includeReviewed) {
+        return json(res, 400, { error: '直接写回时不能同时包含已评阅记录，避免覆盖原版评阅' });
+      }
+
+      let data;
+      if (writeBack) {
+        // 写回必须实时回源，不能吃 10 分钟缓存；提交后让列表和批阅缓存失效。
+        data = await gradeAndSubmitInternshipLogs(s, { term: body.term, includeReviewed: false });
+        ctx.cache.invalidate((key) =>
+          key.startsWith('internshipLogs:')
+          || key.startsWith('internshipLogDetail:')
+          || key.startsWith('internshipGrade:'));
+      } else {
+        data = await cache(`internshipGrade:${body.term}:${includeReviewed ? 1 : 0}`, () =>
+          gradeInternshipLogs(s, { term: body.term, includeReviewed }));
+      }
+      return json(res, 200, data);
+    }
+
     if (url.pathname === '/api/schedule' && req.method === 'GET') {
       const s = await ensureSession(ctx);
       const term = url.searchParams.get('term') || '';
@@ -639,6 +690,58 @@ async function handleRequest(req, res, scope) {
       if (!term) return json(res, 400, { error: '缺少 term 参数' });
       const data = await cache(`grades:${term}`, () => getGrades(s, term));
       return json(res, 200, data);
+    }
+
+    if (url.pathname === '/api/grade-entry/classes' && req.method === 'GET') {
+      const s = await ensureSession(ctx);
+      const term = url.searchParams.get('term') || '';
+      if (!/^\d{4},[01]$/.test(term)) return json(res, 400, { error: '缺少或无效的 term 参数' });
+      const data = await cache(`gradeEntryClasses:${term}`, () => getGradeEntryClasses(s, term));
+      return json(res, 200, data);
+    }
+
+    if (url.pathname === '/api/grade-entry/grid' && req.method === 'GET') {
+      const s = await ensureSession(ctx);
+      const term = url.searchParams.get('term') || '';
+      const kcdm = url.searchParams.get('kcdm') || '';
+      const skbjdm = url.searchParams.get('skbjdm') || '';
+      if (!/^\d{4},[01]$/.test(term) || !kcdm || !skbjdm) {
+        return json(res, 400, { error: '缺少 term / kcdm / skbjdm 参数' });
+      }
+      const classes = await cache(`gradeEntryClasses:${term}`, () => getGradeEntryClasses(s, term));
+      const item = findEntryItem(classes.items, kcdm, skbjdm);
+      if (!item) return json(res, 404, { error: '未找到该成绩录入课程' });
+      const data = await cache(
+        `gradeEntryGrid:${JSON.stringify([term, kcdm, skbjdm])}`,
+        () => getGradeEntryGrid(s, term, item),
+      );
+      return json(res, 200, data);
+    }
+
+    if (url.pathname === '/api/grade-entry/save' && req.method === 'POST') {
+      const s = await ensureSession(ctx);
+      const body = await readJson(req);
+      if (body === TOO_LARGE) return json(res, 413, { error: '请求体过大' });
+      const term = body?.term;
+      const kcdm = body?.kcdm;
+      const skbjdm = body?.skbjdm;
+      const mode = body?.mode;
+      const rows = body?.rows;
+      if (!/^\d{4},[01]$/.test(String(term || '')) || typeof kcdm !== 'string' || typeof skbjdm !== 'string'
+        || kcdm.length > 64 || skbjdm.length > 64 || (mode !== 'save' && mode !== 'submit')
+        || !Array.isArray(rows) || rows.length > 500
+        || rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row) || typeof row.studentId !== 'string')) {
+        return json(res, 400, { error: '请求体需要 term / kcdm / skbjdm / mode / rows' });
+      }
+      if (body.confirm !== undefined && typeof body.confirm !== 'boolean') return json(res, 400, { error: 'confirm 必须为布尔值' });
+      const classes = await cache(`gradeEntryClasses:${term}`, () => getGradeEntryClasses(s, term));
+      const item = findEntryItem(classes.items, kcdm, skbjdm);
+      if (!item) return json(res, 404, { error: '未找到该成绩录入课程' });
+      const result = await saveGradeEntry(s, term, item, rows, mode, { preview: body.confirm !== true });
+      if (!result.preview && String(result.data?.status ?? '') === '200') {
+        ctx.cache.invalidate((key) => key.startsWith('gradeEntryClasses:') || key.startsWith('gradeEntryGrid:'));
+      }
+      return json(res, 200, result);
     }
 
     if (url.pathname === '/api/course-grades/classes' && req.method === 'GET') {

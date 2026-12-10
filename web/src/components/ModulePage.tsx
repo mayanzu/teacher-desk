@@ -9,6 +9,8 @@ import { EmptyState, ErrorState, LoadingState, PendingState } from './StateViews
 import { ProgressEntry } from './ProgressEntry';
 import { ProgressView } from './ProgressView';
 import { CourseGrades } from './CourseGrades';
+import { GradeEntry } from './GradeEntry';
+import { InternshipLogs } from './InternshipLogs';
 import type { ModuleKey, RosterClass } from '../types';
 
 interface ModuleColumn {
@@ -24,7 +26,7 @@ interface ModuleConfig {
   placeholder: string;
 }
 
-const MODULES: Record<ModuleKey, ModuleConfig> = {
+const MODULES: Record<Exclude<ModuleKey, 'internship'>, ModuleConfig> = {
   tasks: {
     title: '教学任务',
     sub: '本学期下达的教学任务、教学班与合班信息',
@@ -315,6 +317,7 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
   const [progressTab, setProgressTab] = useState<'entry' | 'view'>('entry');
   const [gradeTab, setGradeTab] = useState<'export' | 'entry'>('export');
   const [progressDirty, setProgressDirty] = useState(false);
+  const [gradeDirty, setGradeDirty] = useState(false);
 
   const switchProgressTab = (next: 'entry' | 'view') => {
     if (next === progressTab) return;
@@ -325,6 +328,24 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
     }
     setProgressTab(next);
   };
+
+  const switchGradeTab = (next: 'export' | 'entry') => {
+    if (next === gradeTab) return;
+    if (next === 'export' && gradeDirty && !window.confirm('成绩录入有未保存的修改，切换后将丢失，确定继续？')) return;
+    if (next === 'export') {
+      setGradeDirty(false);
+      onDirtyChange?.(false);
+    }
+    setGradeTab(next);
+  };
+
+  if (module === 'internship') {
+    return (
+      <div className="subpage">
+        <InternshipLogs term={term} onUnauthorized={onUnauthorized} />
+      </div>
+    );
+  }
 
   if (module === 'progress') {
     return (
@@ -364,7 +385,7 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
             type="button"
             className={'subtab' + (gradeTab === 'export' ? ' is-active' : '')}
             aria-pressed={gradeTab === 'export'}
-            onClick={() => setGradeTab('export')}
+            onClick={() => switchGradeTab('export')}
           >
             成绩导出
           </button>
@@ -372,7 +393,7 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
             type="button"
             className={'subtab' + (gradeTab === 'entry' ? ' is-active' : '')}
             aria-pressed={gradeTab === 'entry'}
-            onClick={() => setGradeTab('entry')}
+            onClick={() => switchGradeTab('entry')}
           >
             成绩录入
           </button>
@@ -380,13 +401,11 @@ export function ModulePage({ module, term, onUnauthorized, onDirtyChange }: Modu
         {gradeTab === 'export' ? (
           <CourseGrades term={term} onUnauthorized={onUnauthorized} />
         ) : (
-          <div className="panel-card">
-            <PendingState
-              title="成绩录入开发中"
-              message="该功能正在开发中，敬请期待。"
-              hint="后续将支持按课程/行政班级录入成绩。"
-            />
-          </div>
+          <GradeEntry
+            term={term}
+            onUnauthorized={onUnauthorized}
+            onDirtyChange={(dirty) => { setGradeDirty(dirty); onDirtyChange?.(dirty); }}
+          />
         )}
       </div>
     );

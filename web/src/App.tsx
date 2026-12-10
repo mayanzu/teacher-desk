@@ -22,7 +22,7 @@ export default function App() {
   const [page, setPage] = useState<PageKey>('schedule');
   const [loggingOut, setLoggingOut] = useState(false);
   const [termsLoading, setTermsLoading] = useState(false);
-  const [progressDirty, setProgressDirty] = useState(false);
+  const [pageDirty, setPageDirty] = useState(false);
 
   const resetSessionState = useCallback(() => {
     clearApiCache();
@@ -31,7 +31,7 @@ export default function App() {
     setTerm('');
     setTermsError('');
     setTermsFallback(false);
-    setProgressDirty(false);
+    setPageDirty(false);
     setPage('schedule');
   }, []);
 
@@ -151,6 +151,7 @@ export default function App() {
   }, [resetSessionState]);
 
   const handleLogout = useCallback(async () => {
+    if (pageDirty && !window.confirm('当前页面有未提交的修改，退出登录后将丢失，确定继续？')) return;
     setLoggingOut(true);
     try {
       await api.logout();
@@ -159,26 +160,27 @@ export default function App() {
     }
     resetSessionState();
     setLoggingOut(false);
-  }, [resetSessionState]);
+  }, [pageDirty, resetSessionState]);
 
   const handleTermChange = useCallback(
     (next: string) => {
-      if (next === term) return;
-      if (progressDirty && !window.confirm('教学进度有未提交的修改，切换学期后将丢失，确定继续？')) return;
-      setProgressDirty(false);
+      if (next === term) return true;
+      if (pageDirty && !window.confirm('当前页面有未提交的修改，切换学期后将丢失，确定继续？')) return false;
+      setPageDirty(false);
       setTerm(next);
+      return true;
     },
-    [progressDirty, term],
+    [pageDirty, term],
   );
 
   const handlePageChange = useCallback(
     (next: PageKey) => {
       if (next === page) return;
-      if (progressDirty && !window.confirm('教学进度有未提交的修改，切换页面后将丢失，确定继续？')) return;
-      setProgressDirty(false);
+      if (pageDirty && !window.confirm('当前页面有未提交的修改，切换页面后将丢失，确定继续？')) return;
+      setPageDirty(false);
       setPage(next);
     },
-    [progressDirty, page],
+    [pageDirty, page],
   );
 
   if (booting) {
@@ -256,7 +258,7 @@ export default function App() {
 
         {!termsError && term && page === 'schedule' && <WeekSchedule key={`schedule:${session.username}`} userId={session.username} term={term} onUnauthorized={handleUnauthorized} />}
         {!termsError && term && page !== 'schedule' && (
-          <ModulePage key={`${page}:${term}`} module={page as ModuleKey} term={term} onUnauthorized={handleUnauthorized} onDirtyChange={setProgressDirty} />
+          <ModulePage key={`${page}:${term}`} module={page as ModuleKey} term={term} onUnauthorized={handleUnauthorized} onDirtyChange={setPageDirty} />
         )}
       </main>
 
